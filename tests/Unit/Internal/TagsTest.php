@@ -10,45 +10,6 @@ use PHPUnit\Framework\Attributes\DataProvider;
 
 final class TagsTest extends TestCase
 {
-    /**
-     * @param list<string>|null $expected
-     */
-    #[DataProvider('openElementsProvider')]
-    public function testOpenElementsAreTheOnesLeftUnclosed(string $html, ?array $expected): void
-    {
-        $this->assertSame($expected, Tags::openElements($html));
-    }
-
-    /**
-     * @return \Iterator<string, array{string, list<string>|null}>
-     */
-    public static function openElementsProvider(): \Iterator
-    {
-        yield 'one opener' => ['<div class="wp-block-group">', ['div']];
-        yield 'nested openers' => ['<section><div>', ['section', 'div']];
-        yield 'closed child' => ['<div><p></p>', ['div']];
-        yield 'a closer ends the elements open inside it' => ['<div><span></div>', []];
-        yield 'uppercase name is lowered' => ['<DIV>', ['div']];
-        yield 'void element' => ['<br>', []];
-        yield 'self-closing flag on a void element' => ['<img src="x"/>', []];
-        yield 'self-closing flag on an HTML element is ignored, as browsers do' => ['<div class="x"/>', ['div']];
-        yield 'self-closing flag on svg' => ['<svg/>', []];
-        yield 'self-closing flag inside svg' => ['<svg><path d="M0 0"/>', ['svg']];
-        yield 'self-closing flag inside math' => ['<math><mi/>', ['math']];
-        yield 'closer only' => ['</div>', null];
-        yield 'no tag' => ['no tags here', null];
-        yield 'raw text elements are read as one token, so they never open' => ['<div class="x"><style>.x{}</style>', ['div']];
-        yield 'a script holding a closer in its text' => ['<div><script>var a = "</div>";</script>', ['div']];
-        yield 'textarea' => ['<section><textarea></textarea>', ['section']];
-        yield 'a block-level opener ends an open paragraph' => ['<p class="lead">Intro<div class="box">', ['div']];
-        yield 'a paragraph ends the one before it' => ['<p>a<p>b', ['p']];
-        yield 'a void block-level element ends a paragraph too' => ['<p>a<hr>', []];
-        yield 'a paragraph ends with the elements open inside it' => ['<div><p><em>a<ul>', ['div', 'ul']];
-        yield 'an inline opener keeps the paragraph open' => ['<p><span>', ['p', 'span']];
-        yield 'a paragraph behind a button is out of reach' => ['<p><button><div>', ['p', 'button', 'div']];
-        yield 'only the innermost paragraph within reach ends' => ['<p><button><p><div>', ['p', 'button', 'div']];
-    }
-
     #[DataProvider('emptyPositionProvider')]
     public function testEmptyPositionIsWhereTheChildrenGo(string $html, ?int $expected): void
     {

@@ -706,40 +706,34 @@ final class BlockNode implements Stringable
     }
 
     /**
-     * Wraps the content with the given opening HTML; closing tags are generated for the
-     * elements it leaves open, as one chunk.
+     * Wraps the content with the given HTML, written as it is on each side.
      *
-     * Markup without any opening tag, such as plain text or a lone closing tag, is not a
-     * wrapper: the content is left as it is.
+     * Same shape as `wrap()`: nothing is read from the markup, so `$after` is what closes the
+     * elements `$before` opens. An empty side adds nothing.
+     *
+     * @param string $before HTML written before the content, e.g. `<div class="wp-block-group">`.
+     * @param string $after HTML written after the content, e.g. `</div>`.
      */
-    public function wrapInnerContent(string $html): self
+    public function wrapInnerContent(string $before, string $after): self
     {
-        $open = Tags::openElements($html);
-        if ($open === null) {
-            return $this;
-        }
-
-        $closing = '';
-        foreach (\array_reverse($open) as $tagName) {
-            $closing .= \sprintf('</%s>', $tagName);
-        }
-
         // A node without children takes its first ones before its last chunk when it has
         // several. Wrapping must not move that point, so the new markup joins the chunks at both
         // ends instead of adding one on each side.
         $last = \count($this->innerContent) - 1;
         if ($this->innerBlocks === [] && $last >= 1) {
             $content = $this->innerContent;
-            $content[0] = $html . $content[0];
-            $content[$last] .= $closing;
+            $content[0] = $before . $content[0];
+            $content[$last] .= $after;
             $this->innerContent = \array_values($content);
 
             return $this;
         }
 
-        \array_unshift($this->innerContent, $html);
-        if ($closing !== '') {
-            $this->innerContent[] = $closing;
+        if ($before !== '') {
+            \array_unshift($this->innerContent, $before);
+        }
+        if ($after !== '') {
+            $this->innerContent[] = $after;
         }
 
         return $this;

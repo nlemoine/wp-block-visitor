@@ -454,7 +454,7 @@ final class BlockNodeTest extends TestCase
         $node = BlockNode::create([
             'blockName' => 'core/group',
         ]);
-        $node->wrapInnerContent('<div class="wp-block-group">');
+        $node->wrapInnerContent('<div class="wp-block-group">', '</div>');
 
         $this->assertStringContainsString('</div>', (string) $node);
 
@@ -462,7 +462,7 @@ final class BlockNodeTest extends TestCase
         $node = BlockNode::create([
             'blockName' => 'core/group',
         ]);
-        $node->wrapInnerContent('<div class="wp-block-group"><h2>');
+        $node->wrapInnerContent('<div class="wp-block-group"><h2>', '</h2></div>');
 
         $this->assertStringContainsString('</h2></div>', (string) $node);
     }
@@ -890,20 +890,11 @@ final class BlockNodeTest extends TestCase
         $this->assertSame(['<section>', null, null, '</section>'], $node->getInnerContent());
     }
 
-    public function testWrapInnerContentClosesAnHtmlElementWrittenWithASelfClosingSlash(): void
-    {
-        $node = new BlockNode('core/paragraph', [], [], ['<p>x</p>']);
-
-        $node->wrapInnerContent('<div class="wrap"/>');
-
-        $this->assertSame(['<div class="wrap"/>', '<p>x</p>', '</div>'], $node->getInnerContent());
-    }
-
-    public function testWrapInnerContentPrependsTheMarkupAndAppendsClosingTags(): void
+    public function testWrapInnerContentWritesTheMarkupOnEachSide(): void
     {
         $node = new BlockNode('core/group', [], [new BlockNode('core/a')]);
 
-        $node->wrapInnerContent('<div class="wp-block-group"><section>');
+        $node->wrapInnerContent('<div class="wp-block-group"><section>', '</section></div>');
 
         $this->assertSame(['<div class="wp-block-group"><section>', null, '</section></div>'], $node->getInnerContent());
     }
@@ -938,13 +929,14 @@ final class BlockNodeTest extends TestCase
         $this->assertSame($group, $group->getInnerBlocks()[3]->getParent());
     }
 
-    public function testWrapInnerContentWithoutTagIsANoOp(): void
+    public function testWrapInnerContentWritesWhatItIsGivenAsItIs(): void
     {
         $node = new BlockNode('core/paragraph', [], [], ['<p>Hi</p>']);
 
-        $node->wrapInnerContent('plain text');
+        // Nothing is read from the markup: text, an unclosed tag and a stray closer are all written.
+        $node->wrapInnerContent('Intro: <div class="x', '</section>');
 
-        $this->assertSame(['<p>Hi</p>'], $node->getInnerContent());
+        $this->assertSame(['Intro: <div class="x', '<p>Hi</p>', '</section>'], $node->getInnerContent());
     }
 
     public function testClearAttributes(): void
@@ -979,15 +971,6 @@ final class BlockNodeTest extends TestCase
         $this->expectExceptionMessage('Cannot add block "core/outer" to "core/inner": that would close a cycle');
 
         $inner->appendInnerBlock($outer);
-    }
-
-    public function testWrapInnerContentSkipsVoidElements(): void
-    {
-        $node = new BlockNode('core/image', [], [], ['<img src="a.jpg">']);
-
-        $node->wrapInnerContent('<figure><img class="cover" src="b.jpg"><br>');
-
-        $this->assertSame(['<figure><img class="cover" src="b.jpg"><br>', '<img src="a.jpg">', '</figure>'], $node->getInnerContent());
     }
 
     public function testTheSameChildCannotBeListedTwice(): void
@@ -1144,22 +1127,19 @@ final class BlockNodeTest extends TestCase
     //  Guards against content corruption
     // ------------------------------------------------------------------
 
-    public function testWrapInnerContentKeepsMarkupMadeOnlyOfVoidElements(): void
+    public function testWrapInnerContentAddsNoChunkForAnEmptySide(): void
     {
         $node = new BlockNode('core/separator', [], [], ['<p>x</p>']);
 
-        $node->wrapInnerContent('<br>');
-
-        $this->assertSame(['<br>', '<p>x</p>'], $node->getInnerContent());
-    }
-
-    public function testWrapInnerContentWithoutAnyTagIsStillANoOp(): void
-    {
-        $node = new BlockNode('core/group', [], [], ['<p>x</p>']);
-
-        $node->wrapInnerContent('no tags here');
-
+        $node->wrapInnerContent('', '');
         $this->assertSame(['<p>x</p>'], $node->getInnerContent());
+
+        $node->wrapInnerContent('<br>', '');
+        $this->assertSame(['<br>', '<p>x</p>'], $node->getInnerContent());
+
+        $node = new BlockNode('core/group', [], [new BlockNode('core/a')]);
+        $node->wrapInnerContent('', '<hr>');
+        $this->assertSame([null, '<hr>'], $node->getInnerContent());
     }
 
     #[DataProvider('rootAsChildProvider')]
@@ -1495,24 +1475,6 @@ final class BlockNodeTest extends TestCase
         $this->assertSame(['<div>Hello</div>', null], $node->getInnerContent());
     }
 
-    public function testWrapInnerContentOnlyClosesTheElementsLeftOpen(): void
-    {
-        $node = new BlockNode('core/paragraph', [], [], ['<p>x</p>']);
-
-        $node->wrapInnerContent('<div class="a"><span class="icon"></span><svg viewBox="0 0 1 1"/><em><b>');
-
-        $this->assertSame(['<div class="a"><span class="icon"></span><svg viewBox="0 0 1 1"/><em><b>', '<p>x</p>', '</b></em></div>'], $node->getInnerContent());
-    }
-
-    public function testWrapInnerContentTreatsACloserAsClosingTheElementsInsideIt(): void
-    {
-        $node = new BlockNode('core/paragraph', [], [], ['<p>x</p>']);
-
-        $node->wrapInnerContent('<div><section><span></section>');
-
-        $this->assertSame(['<div><section><span></section>', '<p>x</p>', '</div>'], $node->getInnerContent());
-    }
-
     public function testInsertingIntoAnEmptyContainerIgnoresAClosingTagInsideAComment(): void
     {
         $group = BlockNode::createFromString('<!-- wp:group --><div class="wp-block-group"></div><!-- </div> --><!-- /wp:group -->');
@@ -1582,7 +1544,7 @@ final class BlockNodeTest extends TestCase
             }
         }
 
-        $node->setAttribute('x', 1)->wrapInnerContent('<section>')->setInnerContent(['<p>', null, '</p>']);
+        $node->setAttribute('x', 1)->wrapInnerContent('<section>', '</section>')->setInnerContent(['<p>', null, '</p>']);
         $this->assertCount(1, $node->getInnerBlocks());
 
         $node->unlockChildren();
@@ -2224,7 +2186,7 @@ final class BlockNodeTest extends TestCase
     public function testTheFirstChildOfContentWrappedInTwoElementsLandsInsideBoth(): void
     {
         $group = new BlockNode('core/group');
-        $group->wrapInnerContent('<div class="wp-block-group"><div class="wp-block-group__inner-container">');
+        $group->wrapInnerContent('<div class="wp-block-group"><div class="wp-block-group__inner-container">', '</div></div>');
 
         $group->appendInnerBlock(new BlockNode('core/paragraph', [], [], ['<p>x</p>']));
 
@@ -2241,7 +2203,7 @@ final class BlockNodeTest extends TestCase
     public function testSetInnerBlocksOnContentWrappedInTwoElementsLandsInsideBoth(): void
     {
         $group = new BlockNode('core/group');
-        $group->wrapInnerContent('<div class="a"><div class="b">');
+        $group->wrapInnerContent('<div class="a"><div class="b">', '</div></div>');
 
         $group->setInnerBlocks([new BlockNode('core/a'), new BlockNode('core/b')]);
 
@@ -2251,7 +2213,7 @@ final class BlockNodeTest extends TestCase
     public function testWrappingTheContentOfAChildlessNodeTwiceKeepsWhereItsChildrenGo(): void
     {
         $group = new BlockNode('core/group');
-        $group->wrapInnerContent('<div class="inner">')->wrapInnerContent('<section class="outer">');
+        $group->wrapInnerContent('<div class="inner">', '</div>')->wrapInnerContent('<section class="outer">', '</section>');
 
         $group->appendInnerBlock(new BlockNode('core/a'));
 
@@ -2262,7 +2224,7 @@ final class BlockNodeTest extends TestCase
     {
         $group = new BlockNode('core/group', [], [new BlockNode('core/a'), new BlockNode('core/b')]);
 
-        $group->wrapInnerContent('<div class="a"><div class="b">');
+        $group->wrapInnerContent('<div class="a"><div class="b">', '</div></div>');
 
         $this->assertSame(['<div class="a"><div class="b">', null, "\n\n", null, '</div></div>'], $group->getInnerContent());
     }
