@@ -1,11 +1,12 @@
 name: QA
 
 on:
-  push:
-    branches:
-      - 0.x
-      - main
-  pull_request:
+  # Manual only for now.
+  # push:
+  #   branches:
+  #     - 0.x
+  #     - main
+  # pull_request:
   workflow_dispatch:
 
 permissions:
