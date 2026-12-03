@@ -241,7 +241,7 @@ final class BlockNodeTest extends TestCase
     public function testClearContent(): void
     {
         $node = new BlockNode('core/paragraph', [], [], ['<p>', 'Some content', '</p>']);
-        $node->clearContent();
+        $node->clearInnerContent();
 
         $this->assertSame('', $node->getInnerHTML());
     }
@@ -668,7 +668,7 @@ final class BlockNodeTest extends TestCase
     {
         $group = $this->group();
 
-        $group->clearContent();
+        $group->clearInnerContent();
 
         $this->assertSame([null, "\n\n", null], $group->getInnerContent());
         $this->assertSame("\n\n", $group->getInnerHTML(), 'only the separator is left');
@@ -1585,7 +1585,7 @@ final class BlockNodeTest extends TestCase
         $html = "<!-- wp:a /-->\n\n<!-- wp:b /-->";
         $root = BlockNode::createRoot($html);
 
-        $root->clearContent();
+        $root->clearInnerContent();
 
         $this->assertSame([null, null, null], $root->getInnerContent());
         $this->assertSame($html, (string) $root);

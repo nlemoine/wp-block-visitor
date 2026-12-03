@@ -83,7 +83,7 @@ class AccordionToDetailsVisitor extends AbstractBlockVisitor
         }
 
         // Drops the item's own wrapper and keeps the inner blocks where they are.
-        $item->clearContent();
+        $item->clearInnerContent();
         $item->setInnerContent(["\n" . $tag, ...$item->getInnerContent(), "</details>\n"]);
 
         return null;

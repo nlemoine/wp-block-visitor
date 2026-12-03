@@ -781,7 +781,7 @@ final class BlockNode implements Stringable
     /**
      * Drops every HTML chunk, keeping the placeholders of the children and the separator between them.
      */
-    public function clearContent(): self
+    public function clearInnerContent(): self
     {
         $separator = Placeholders::separator($this->innerContent, $this->isRoot());
         $this->innerContent = Placeholders::run(\count($this->innerBlocks), $separator, false, false);
