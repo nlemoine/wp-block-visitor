@@ -91,13 +91,13 @@ public function leave(BlockNode $block): BlockNode|array|Traversal|null
 }
 ```
 
-`wrap()` is for the node being left. From a hook, the wrapped node keeps its place and its parent until the traverser swaps the wrapper in from what `leave()` returned. A wrapper built around any other node, or built and not returned, can be used nowhere: every mutator rejects a node that holds a block still listed elsewhere. Outside a visitor, `wrap()` puts the wrapper in the child's place itself.
+`wrap()` is for the node being left. From a hook, the wrapped node keeps its place and its parent until the traverser swaps the wrapper in from what `leave()` returned. A wrapper built around any other node, or built and not returned, can be used nowhere: every mutator rejects a node that holds a block still listed elsewhere. The node being left comes back once: a list that returns it both as itself and inside a wrapper, or inside two wrappers, is rejected, return a `clone` for the others. Outside a visitor, `wrap()` puts the wrapper in the child's place itself.
 
-`enter()` can return a `BlockNode` to replace the current node before its children are visited, `Traversal::SkipChildren` to skip the subtree (`leave()` is still called), or `Traversal::Stop`. It cannot remove or expand: the traverser throws a `LogicException`. Since the children of a node returned from `enter()` are visited, returning `BlockNode::wrap($block, ...)` there visits `$block` again and wraps it forever: wrap from `leave()`.
+`enter()` can return a `BlockNode` to replace the current node before its children are visited, `Traversal::SkipChildren` to skip the subtree (`leave()` is still called), or `Traversal::Stop`. It cannot remove or expand: the traverser throws a `LogicException`. The children of a node returned from `enter()` are visited, so that node cannot hold the current one: returning `BlockNode::wrap($block, ...)` there would visit `$block` again and wrap it forever, and the traverser throws a `LogicException` instead. Wrap from `leave()`.
 
-`Traversal::Stop` ends the pass at once: `leave()` is not called for the nodes still open, and the values already returned for the lists being visited are applied.
+`Traversal::Stop` ends the pass at once: `leave()` is not called for the nodes still open, and the values already returned for the lists being visited are applied. The visitors registered after it still get their pass.
 
-**Ancestors and siblings** are never mutated from a visitor. While a node's children are visited, the traverser locks its children list: any call that would change it, including attaching one of those children somewhere else, throws a `LogicException` right where the visitor makes it, before anything changes. That covers removals, insertions, swaps and reorderings anywhere in the list, from the current node's hooks or from its descendants'. Changing the attributes or the content of an ancestor does not touch its children and is not rejected. To act on a parent based on what a child contains, record the fact in the visitor state during the child's visit and act in `leave()` of the parent.
+**Ancestors and siblings** are never mutated from a visitor. While a node's children are visited, the traverser locks its children list: any call that would change it, including attaching one of those children somewhere else, throws a `LogicException` right where the visitor makes it, before anything changes. That covers removals, insertions, swaps and reorderings anywhere in the list, from the current node's hooks or from its descendants'. Changing the attributes or the content of an ancestor does not touch its children and is not rejected. Neither is a change made inside a sibling, which the lock does not watch: a sibling still to visit is then visited as changed, one already visited is not visited again, so do not rely on it. To act on a parent based on what a child contains, record the fact in the visitor state during the child's visit and act in `leave()` of the parent.
 
 A `leave()` return value is applied once the whole sibling list has been visited, so later siblings still observe the node it replaces. All the values returned for one sibling list are applied in a single pass, so removing every child of a wide parent stays linear. Attaching a block somewhere takes it away from its former parent, in one pass per former parent, so moving or unwrapping many children stays linear too. A block can never be added under itself or under one of its own descendants.
 
@@ -125,7 +125,7 @@ BlockNode::wrap($child, 'core/group', $attrs, $before, $after); // takes $child'
 new BlockNode('core/group', $attrs, $children, $innerContent);  // children that have a parent are moved here
 ```
 
-The `n5s\BlockVisitor\Internal` namespace only serves `BlockNode`; it is not part of the supported API and can change in any release. The traversal lock is not reachable from outside the library.
+The `n5s\BlockVisitor\Internal` namespace only serves `BlockNode`; it is not part of the supported API and can change in any release. Neither are `BlockNode::lockChildren()`, `unlockChildren()` and `applyReplacements()`, marked `@internal`: they are how the traverser holds the traversal lock and applies what `leave()` returned.
 
 ### Reading
 
@@ -161,7 +161,7 @@ $block->removeClassName('is-style-fill');
 
 ### Children
 
-Every child mutator keeps `innerContent` in sync: the HTML around the children is preserved, one placeholder per child is maintained, and parents are updated. Inserting into a container the parser left empty splits its markup so the block lands inside the wrapper rather than after it, and inside the inner `div` a cover, a media-text or a legacy group keeps for its blocks. A quote's citation and a gallery's caption come after the inner blocks in the editor's markup, which no rule on the closing tags can know: the first block inserted into an empty quote or gallery that already has one lands after it. A block appears at most once in the tree: inserting a node that is already a child of the same parent moves it, and listing the same node twice throws a `LogicException`. A root node cannot become a child: insert its inner blocks instead.
+Every child mutator keeps `innerContent` in sync: the HTML around the children is preserved, one placeholder per child is maintained, and parents are updated. Inserting into a container the parser left empty splits its markup so the block lands inside the wrapper rather than after it, and inside the inner `div` a cover, a media-text or a legacy group keeps for its blocks. A quote's citation and a gallery's caption come after the inner blocks in the editor's markup, which no rule on the closing tags can know: the first block inserted into an empty quote or gallery that already has one lands after it. The split is made before the last closing tag, which is also where a nested list goes in `<li>Item</li>`; a node whose only markup is an element holding text, such as `<p>Intro</p>`, gets its first block inside that element, so give it content with a placeholder where the block belongs. A block appears at most once in the tree: inserting a node that is already a child of the same parent moves it, and listing the same node twice throws a `LogicException`. A root node cannot become a child: insert its inner blocks instead. A freeform node, the one without a name the parser builds for the text between blocks, cannot hold blocks: it has no delimiters to hold them in.
 
 ```php
 $block->appendInnerBlock($child);
@@ -174,7 +174,7 @@ $block->removeInnerBlockAt(1);
 $block->setInnerBlocks([$a, $b]);        // same count: content untouched; otherwise keeps the HTML before the first child and after the last one
 ```
 
-`clone $block` copies the whole subtree: the children are copies too, and the copy has no parent until it is inserted somewhere, so changing it never touches the original. Attribute values are copied as PHP copies arrays, so an object stored as an attribute value stays shared; the parser never produces one.
+`clone $block` copies the whole subtree: the children are copies too, and the copy has no parent until it is inserted somewhere, so changing it never touches the original. Attribute values are copied as PHP copies arrays, so an object stored as an attribute value stays shared; the parser never produces one. `serialize($block)` follows the same rule: it writes the subtree without its parent, so one block does not take the whole document along, and `unserialize()` gives back a node without a parent.
 
 New siblings are joined with the separator the list already uses between its first two children: the same whitespace chunk, nothing when they are adjacent, and a blank line (`\n\n`) when the list has fewer than two children or markup between them. At the top level there is never one: WordPress keeps the blank lines between top-level blocks as freeform blocks, so a new top-level block is written right after the previous one, as `serialize_blocks()` does, and a reparse gives back the same blocks.
 
@@ -183,13 +183,13 @@ New siblings are joined with the separator the list already uses between its fir
 ```php
 $block->setInnerContent('<p>Hello</p>');                  // single chunk, placeholders appended after it
 $block->setInnerContent(["\n<div>", null, "</div>\n"]);  // full chunk list
-$block->wrapInnerContent('<div class="wp-block-group">'); // closing tags are generated for the elements left open
+$block->wrapInnerContent('<div class="wp-block-group">'); // closing tags are generated for the elements left open, as one chunk
 $block->clearContent();                                   // drops the HTML, keeps the placeholders
 ```
 
 ### Rejected input
 
-Block names must look like `paragraph`, `core/paragraph` or `my_plugin/my_block`, the same names the WordPress parser reads; any other name raises `InvalidArgumentException`. `@root` names a root node, the one `createRoot()` builds, which can never become a child of another node (`LogicException`). Attribute values must be JSON-encodable, or serialization raises `RuntimeException`. Attributes shaped as a list, which is how the parser reads `{"0":"a"}`, are written back as a JSON object, so the delimiter still reparses as the same block. Each of those rules exists because the alternative is a delimiter that WordPress reparses as something else, swallowing the blocks that follow.
+Block names must look like `paragraph`, `core/paragraph` or `my_plugin/my_block`, the same names the WordPress parser reads; any other name raises `InvalidArgumentException`. A name without a namespace is stored the way the parser reads it back, so `(new BlockNode('paragraph'))->getBlockName()` is `core/paragraph` and a visitor matching `core/paragraph` finds the node. `@root` names a root node, the one `createRoot()` builds, which can never become a child of another node (`LogicException`). A parsed array whose keys do not have the types `parse_blocks()` gives them, or that nests blocks deeper than `BlockNode::MAX_DEPTH` (1000 levels), raises `InvalidArgumentException`: past a few thousand levels PHP crashes on the recursion instead of throwing, and no editor writes such a document. Parsed arrays are checked before any node they hold is moved, so a rejected call leaves every node where it was. Attribute values must be JSON-encodable, or serialization raises `RuntimeException`. Attributes shaped as a list, which is how the parser reads `{"0":"a"}`, are written back as a JSON object, so the delimiter still reparses as the same block. Each of those rules exists because the alternative is a delimiter that WordPress reparses as something else, swallowing the blocks that follow.
 
 ### Serialization
 
