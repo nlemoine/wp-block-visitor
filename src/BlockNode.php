@@ -31,12 +31,15 @@ use Stringable;
  * chunks of `innerContent`, so it never goes stale. A visitor exception leaves the tree in an
  * undefined state: discard it.
  *
+ * What `parse_blocks()` returns for a block, every key optional and `null` read as missing. The
+ * parser gives `null` attributes when their JSON is malformed, and a list when it is an array.
+ *
  * @phpstan-type ParsedBlock array{
  *  blockName?: string|null,
- *  attrs?: array<string, mixed>,
- *  innerBlocks?: list<array<string, mixed>|BlockNode>,
- *  innerHTML?: string,
- *  innerContent?: list<string|null>,
+ *  attrs?: array<array-key, mixed>|null,
+ *  innerBlocks?: list<array<string, mixed>|BlockNode>|null,
+ *  innerHTML?: string|null,
+ *  innerContent?: list<string|null>|null,
  * }
  * @phpstan-type SerializedBlock array{
  *  blockName: string|null,
@@ -162,10 +165,13 @@ final class BlockNode implements Stringable
 
         /** @var ParsedBlock $parsedBlock */
         $html = $parsedBlock['innerHTML'] ?? '';
+        // The names of a JSON object, of which PHP stores a numeric one as an integer.
+        /** @var array<string, mixed> $attrs */
+        $attrs = $parsedBlock['attrs'] ?? [];
 
         return new self(
             $parsedBlock['blockName'] ?? null,
-            $parsedBlock['attrs'] ?? [],
+            $attrs,
             $parsedBlock['innerBlocks'] ?? [],
             $parsedBlock['innerContent'] ?? ($html === '' ? [] : [$html]),
         );
@@ -995,6 +1001,9 @@ final class BlockNode implements Stringable
     // -------------------------------------------------------------------------
 
     /**
+     * The node as `parse_blocks()` would give it, with one difference: attributes the parser
+     * could not read, which it gives as `null`, are an empty array here.
+     *
      * @return SerializedBlock
      */
     public function toArray(): array
@@ -1150,7 +1159,9 @@ final class BlockNode implements Stringable
 
             self::assertShape($block);
             /** @var ParsedBlock $block */
-            $node = new self($block['blockName'] ?? null, $block['attrs'] ?? []);
+            /** @var array<string, mixed> $attrs */
+            $attrs = $block['attrs'] ?? [];
+            $node = new self($block['blockName'] ?? null, $attrs);
             $this->assertNotRoot($node->blockName);
 
             $html = $block['innerHTML'] ?? '';

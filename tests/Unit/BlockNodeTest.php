@@ -2452,6 +2452,30 @@ final class BlockNodeTest extends TestCase
         $this->assertSame('<!-- wp:a /-->', (string) $node);
     }
 
+    public function testAttributesTheParserCouldNotReadAreAnEmptyArray(): void
+    {
+        $markup = '<!-- wp:paragraph {"a":} --><p>x</p><!-- /wp:paragraph -->';
+        $parsed = \parse_blocks($markup);
+        $this->assertNull($parsed[0]['attrs']);
+
+        $root = BlockNode::createRoot($markup);
+        $node = $root->getInnerBlocks()[0];
+
+        $this->assertSame([], $node->getAttributes());
+        $this->assertSame([], $node->toArray()['attrs']);
+        $this->assertSame(\serialize_blocks($parsed), (string) $root);
+    }
+
+    public function testAttributesTheParserReadAsAListKeepTheirNumericKeys(): void
+    {
+        $markup = '<!-- wp:paragraph {"0":"a","1":"b"} --><p>x</p><!-- /wp:paragraph -->';
+
+        $root = BlockNode::createRoot($markup);
+
+        $this->assertSame(['a', 'b'], $root->getInnerBlocks()[0]->getAttributes());
+        $this->assertSame($markup, (string) $root);
+    }
+
     public function testBlocksNestedDeeperThanTheLimitAreRefused(): void
     {
         $nest = static fn (int $depth): string => \str_repeat('<!-- wp:group -->', $depth) . 'x' . \str_repeat('<!-- /wp:group -->', $depth);
