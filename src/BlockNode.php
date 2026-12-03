@@ -307,22 +307,21 @@ final class BlockNode implements Stringable
     /**
      * Forbids any change to the children list until the matching `unlockChildren()`.
      *
-     * Reserved to the traverser, which calls it around the visit of the children through a
-     * closure bound to this class. Protected rather than private only so that static analysis
-     * does not take it for dead code; the class is final, so nothing else can reach it.
+     * @internal Reserved to the traverser, which calls it around the visit of the children. Not
+     *           part of the supported API: a lock taken from anywhere else is never released.
      */
-    protected function lockChildren(): void
+    public function lockChildren(): void
     {
         $this->childrenLocks++;
     }
 
     /**
-     * Reserved to the traverser, which calls it once the children have been visited; protected
-     * for the same reason as `lockChildren()`.
+     * @internal Reserved to the traverser, which calls it once the children have been visited.
+     *           Not part of the supported API.
      *
      * @throws LogicException When there is no lock to release, so a stray call cannot wedge the node.
      */
-    protected function unlockChildren(): void
+    public function unlockChildren(): void
     {
         if ($this->childrenLocks === 0) {
             // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
@@ -377,14 +376,14 @@ final class BlockNode implements Stringable
      * index down, without its quadratic cost on a node with many children. Unlike it, a
      * replacement cannot be another child of this node.
      *
-     * Reserved to the traverser, which applies what `leave()` returned with it; protected for
-     * the same reason as `lockChildren()`.
+     * @internal Reserved to the traverser, which applies what `leave()` returned with it. Not
+     *           part of the supported API.
      *
      * @param array<int, list<BlockNode>> $replacements Replacement nodes, keyed by the index of the child they replace.
      *
      * @throws LogicException When a replacement is another child of this node, or appears twice.
      */
-    protected function applyReplacements(array $replacements): self
+    public function applyReplacements(array $replacements): self
     {
         // Before the lock check: a nested pass over a locked ancestor has nothing to apply.
         if ($replacements === []) {

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace n5s\BlockVisitor;
 
-use Closure;
 use n5s\BlockVisitor\Exception\LogicException;
 use n5s\BlockVisitor\Visitor\BlockVisitorInterface;
 use n5s\BlockVisitor\Visitor\PrioritizedVisitorInterface;
@@ -71,14 +70,14 @@ final readonly class BlockTraverser
         /** @var array<int, list<BlockNode>> $replacements */
         $replacements = [];
 
-        $this->lockChildren($parent);
+        $parent->lockChildren();
         try {
             $stopped = $this->visitChildren($parent, $visitor, $replacements);
         } finally {
-            $this->unlockChildren($parent);
+            $parent->unlockChildren();
         }
 
-        $this->applyReplacements($parent, $replacements);
+        $parent->applyReplacements($replacements);
 
         return $stopped;
     }
@@ -139,11 +138,11 @@ final readonly class BlockTraverser
      */
     private function replaceUnlocked(BlockNode $parent, int $index, BlockNode $node): void
     {
-        $this->unlockChildren($parent);
+        $parent->unlockChildren();
         try {
             $parent->replaceInnerBlockAt($index, $node);
         } finally {
-            $this->lockChildren($parent);
+            $parent->lockChildren();
         }
     }
 
@@ -196,47 +195,6 @@ final readonly class BlockTraverser
         }
 
         return $nodes;
-    }
-
-    // The lock and the batch apply are reserved to the traverser. Bound to the scope of BlockNode,
-    // the closures below reach its protected methods without widening its public API. They are
-    // built once per process rather than kept on the instance, so a traverser can be serialized.
-
-    private function lockChildren(BlockNode $node): void
-    {
-        /** @var (Closure(BlockNode): void)|null $lock */
-        static $lock = null;
-        $lock ??= Closure::bind(static function (BlockNode $node): void {
-            $node->lockChildren();
-        }, null, BlockNode::class) ?? throw new LogicException('Cannot bind to BlockNode.');
-
-        $lock($node);
-    }
-
-    private function unlockChildren(BlockNode $node): void
-    {
-        /** @var (Closure(BlockNode): void)|null $unlock */
-        static $unlock = null;
-        $unlock ??= Closure::bind(static function (BlockNode $node): void {
-            $node->unlockChildren();
-        }, null, BlockNode::class) ?? throw new LogicException('Cannot bind to BlockNode.');
-
-        $unlock($node);
-    }
-
-    /**
-     * @param array<int, list<BlockNode>> $replacements
-     */
-    private function applyReplacements(BlockNode $node, array $replacements): void
-    {
-        /** @var (Closure(BlockNode, array<int, list<BlockNode>>): void)|null $apply */
-        static $apply = null;
-        $apply ??= Closure::bind(static function (BlockNode $node, array $replacements): void {
-            /** @var array<int, list<BlockNode>> $replacements */
-            $node->applyReplacements($replacements);
-        }, null, BlockNode::class) ?? throw new LogicException('Cannot bind to BlockNode.');
-
-        $apply($node, $replacements);
     }
 
     /**
