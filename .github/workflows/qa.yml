@@ -1,0 +1,38 @@
+name: QA
+
+on:
+  push:
+    branches:
+      - 0.x
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  qa:
+    uses: nlemoine/.github/.github/workflows/php-qa.yml@bad71c155752af6fe38e49c39d736245544df036
+    with:
+      cs-tool: phpcs
+      # phpcs exits 0 on warnings here, but cs2pr fails on any annotation:
+      # report errors only, as composer qa does.
+      extra-cs-args: --warning-severity=0
+      composer-normalize: true
+      extra-stan-args: --memory-limit=-1
+      # The Mantle packages require each other with ^1.0, so their lowest
+      # versions do not work together.
+      test-lowest: false
+      run-infection: true
+      infection-diff: true
+      infection-gate: true
+      # Mantle installs WordPress on the first run and reports it on STDERR,
+      # which Infection reads as a failing initial test run.
+      infection-setup-command: composer test
+      extra-infection-args: --with-uncovered
+    secrets: inherit
