@@ -36,16 +36,41 @@ final class Tags
         'iframe', 'noembed', 'noframes', 'script', 'style', 'textarea', 'title', 'xmp',
     ];
 
+    /**
+     * Elements whose opening tag ends a paragraph still open: a `p` cannot hold them, so the
+     * HTML parser closes it first, and a `</p>` written after them would open an empty one.
+     *
+     * @see https://html.spec.whatwg.org/multipage/parsing.html#parsing-main-inbody
+     */
+    private const array PARAGRAPH_ENDERS = [
+        'address', 'article', 'aside', 'blockquote', 'center', 'dd', 'details', 'dialog', 'dir', 'div', 'dl', 'dt',
+        'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hgroup',
+        'hr', 'li', 'listing', 'main', 'menu', 'nav', 'ol', 'p', 'plaintext', 'pre', 'search', 'section', 'summary',
+        'table', 'ul', 'xmp',
+    ];
+
+    /**
+     * Elements an open paragraph is not closed through: it is out of reach behind them.
+     *
+     * @see https://html.spec.whatwg.org/multipage/parsing.html#has-an-element-in-button-scope
+     */
+    private const array PARAGRAPH_BOUNDARIES = [
+        'applet', 'button', 'caption', 'html', 'marquee', 'math', 'object', 'svg', 'table', 'td', 'template', 'th',
+    ];
+
     private function __construct()
     {
     }
 
     /**
-     * The elements the markup leaves open, outermost first, or null when it opens none.
+     * The elements the markup leaves open, outermost first.
      *
-     * A closer also ends the elements still open inside the one it closes.
+     * A closer also ends the elements still open inside the one it closes, and a block-level
+     * opener ends a paragraph still open, as in a browser.
      *
-     * @return list<string>|null Lowercase tag names.
+     * @return list<string>|null Lowercase tag names. An empty list when the markup closes every
+     *                           element it opens or only opens void ones, null when it holds no
+     *                           opening tag at all, as plain text or a lone closing tag.
      */
     public static function openElements(string $html): ?array
     {
@@ -64,6 +89,9 @@ final class Tags
             }
 
             $found = true;
+            if (\in_array($tagName, self::PARAGRAPH_ENDERS, true)) {
+                $open = self::withoutOpenParagraph($open);
+            }
             if (\in_array($tagName, self::VOID_ELEMENTS, true) || \in_array($tagName, self::RAW_TEXT_ELEMENTS, true)) {
                 continue;
             }
@@ -74,6 +102,27 @@ final class Tags
         }
 
         return $found ? $open : null;
+    }
+
+    /**
+     * The open elements once the innermost paragraph within reach is closed, with everything
+     * still open inside it.
+     *
+     * @param list<string> $open
+     * @return list<string>
+     */
+    private static function withoutOpenParagraph(array $open): array
+    {
+        for ($index = \count($open) - 1; $index >= 0; $index--) {
+            if ($open[$index] === 'p') {
+                return \array_slice($open, 0, $index);
+            }
+            if (\in_array($open[$index], self::PARAGRAPH_BOUNDARIES, true)) {
+                break;
+            }
+        }
+
+        return $open;
     }
 
     /**
@@ -118,6 +167,8 @@ final class Tags
         $lastEmpty = null;
         // The last opener, with the offset right after it, as long as only whitespace followed.
         $opener = null;
+        // How many svg or math elements are open, the only place where a trailing slash closes a tag.
+        $foreign = 0;
         while ($processor->next_token()) {
             $type = $processor->get_token_type();
             if ($type === '#text') {
@@ -134,7 +185,12 @@ final class Tags
 
             $span = $processor->tokenSpan();
             $tagName = \strtolower((string) $processor->get_tag());
-            if ($processor->is_tag_closer()) {
+            $isCloser = $processor->is_tag_closer();
+            $hasSlash = $processor->has_self_closing_flag();
+            $selfClosed = self::isSelfClosed($tagName, $hasSlash, $foreign);
+            $foreign = self::foreignDepth($foreign, $tagName, $isCloser, $hasSlash);
+
+            if ($isCloser) {
                 $lastCloser = $span[0] ?? $lastCloser;
                 if ($tagName === 'div' && $opener !== null && $opener[0] === $tagName) {
                     $lastEmpty = $opener[1];
@@ -143,11 +199,38 @@ final class Tags
                 continue;
             }
 
-            $opener = $span !== null && !$processor->has_self_closing_flag() && !\in_array($tagName, self::VOID_ELEMENTS, true)
+            $opener = $span !== null && !$selfClosed && !\in_array($tagName, self::VOID_ELEMENTS, true)
                 ? [$tagName, $span[0] + $span[1]]
                 : null;
         }
 
         return $lastEmpty ?? $lastCloser;
+    }
+
+    /**
+     * Whether the trailing slash of a tag closes it, as in `openElements()`: `<div/>` opens a
+     * div, `<path/>` inside an svg opens nothing.
+     *
+     * @param int $foreign How many svg or math elements are open around the tag.
+     */
+    private static function isSelfClosed(string $tagName, bool $hasSlash, int $foreign): bool
+    {
+        return $hasSlash && ($foreign > 0 || $tagName === 'svg' || $tagName === 'math');
+    }
+
+    /**
+     * How many svg or math elements are open once the given tag is read.
+     */
+    private static function foreignDepth(int $depth, string $tagName, bool $isCloser, bool $hasSlash): int
+    {
+        if ($tagName !== 'svg' && $tagName !== 'math') {
+            return $depth;
+        }
+
+        if ($isCloser) {
+            return \max(0, $depth - 1);
+        }
+
+        return $hasSlash ? $depth : $depth + 1;
     }
 }

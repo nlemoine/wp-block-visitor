@@ -40,6 +40,13 @@ final class TagsTest extends TestCase
         yield 'raw text elements are read as one token, so they never open' => ['<div class="x"><style>.x{}</style>', ['div']];
         yield 'a script holding a closer in its text' => ['<div><script>var a = "</div>";</script>', ['div']];
         yield 'textarea' => ['<section><textarea></textarea>', ['section']];
+        yield 'a block-level opener ends an open paragraph' => ['<p class="lead">Intro<div class="box">', ['div']];
+        yield 'a paragraph ends the one before it' => ['<p>a<p>b', ['p']];
+        yield 'a void block-level element ends a paragraph too' => ['<p>a<hr>', []];
+        yield 'a paragraph ends with the elements open inside it' => ['<div><p><em>a<ul>', ['div', 'ul']];
+        yield 'an inline opener keeps the paragraph open' => ['<p><span>', ['p', 'span']];
+        yield 'a paragraph behind a button is out of reach' => ['<p><button><div>', ['p', 'button', 'div']];
+        yield 'only the innermost paragraph within reach ends' => ['<p><button><p><div>', ['p', 'button', 'div']];
     }
 
     #[DataProvider('emptyPositionProvider')]
@@ -86,6 +93,10 @@ final class TagsTest extends TestCase
         );
         yield 'paragraph with text' => $inside('<p>x', '</p>');
         yield 'closer inside a comment does not count' => $inside('<!-- </div> --><div>', '</div>');
+        yield 'self-closing flag on a div is ignored, so the div is the empty one' => $inside('<div class="o"><div class="i"/>', '</div></div>');
+        yield 'self-closing flag inside svg closes the tag' => $inside('<div><svg><g/></svg>', '</div>');
+        yield 'self-closing svg does not open foreign content' => $inside('<div><svg/><div class="i"/>', '</div></div>');
+        yield 'a div after a closed svg is an HTML element again' => $inside('<div><svg><g/></svg><div class="i"/>', '</div></div>');
         yield 'void element' => ['<br>', null];
         yield 'no tag' => ['text', null];
     }
