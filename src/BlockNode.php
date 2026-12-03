@@ -828,6 +828,8 @@ final class BlockNode implements Stringable
     }
 
     /**
+     * The classes of the `className` attribute, split on whitespace like an HTML `class`.
+     *
      * @return list<string>
      */
     public function getClassNames(): array
@@ -835,33 +837,47 @@ final class BlockNode implements Stringable
         return $this->classNames();
     }
 
+    /**
+     * @param string $className One class, or several separated by whitespace: all of them must
+     *                          be there. Never true for an empty string.
+     */
     public function hasClassName(string $className): bool
     {
-        return \in_array($className, $this->classNames(), true);
+        $names = $this->classList($className);
+
+        return $names !== [] && \array_diff($names, $this->classNames()) === [];
     }
 
+    /**
+     * Adds the classes the node does not have yet. The attribute is left as written when there
+     * is nothing to add, and rewritten with single spaces otherwise.
+     *
+     * @param string $className One class, or several separated by whitespace. An empty string
+     *                          adds nothing.
+     */
     public function addClassName(string $className): self
     {
         $classNames = $this->classNames();
-        if (\in_array($className, $classNames, true)) {
+        $missing = \array_unique(\array_diff($this->classList($className), $classNames));
+        if ($missing === []) {
             return $this;
         }
-        $classNames[] = $className;
 
-        return $this->setClassNames($classNames);
+        return $this->setClassNames([...$classNames, ...\array_values($missing)]);
     }
 
+    /**
+     * @param string $className One class, or several separated by whitespace.
+     */
     public function removeClassName(string $className): self
     {
         $classNames = $this->classNames();
-        if (!\in_array($className, $classNames, true)) {
+        $kept = \array_values(\array_diff($classNames, $this->classList($className)));
+        if (\count($kept) === \count($classNames)) {
             return $this;
         }
 
-        return $this->setClassNames(\array_values(\array_filter(
-            $classNames,
-            static fn (string $name): bool => $name !== $className
-        )));
+        return $this->setClassNames($kept);
     }
 
     // -------------------------------------------------------------------------
@@ -1048,9 +1064,19 @@ final class BlockNode implements Stringable
     {
         $className = $this->getAttribute('className');
 
-        return \is_string($className)
-            ? \array_values(\array_filter(\explode(' ', $className), static fn (string $name): bool => $name !== ''))
-            : [];
+        return \is_string($className) ? $this->classList($className) : [];
+    }
+
+    /**
+     * Splits a class list on the whitespace HTML separates classes with.
+     *
+     * @return list<string>
+     */
+    private function classList(string $classNames): array
+    {
+        $names = \preg_split('/[ \t\n\f\r]+/', $classNames, -1, \PREG_SPLIT_NO_EMPTY);
+
+        return $names === false ? [] : $names;
     }
 
     /**

@@ -1063,6 +1063,53 @@ final class BlockNodeTest extends TestCase
         $this->assertSame(["\n<div class=\"wp-block-group\">", null, "\n\n", null, "\n\n", null, "\n\n", null, "</div>\n"], $group->getInnerContent());
     }
 
+    public function testAnEmptyClassNameAddsNothing(): void
+    {
+        $bare = new BlockNode('core/group');
+        $bare->addClassName('')->addClassName("  \t");
+
+        $this->assertFalse($bare->hasAttribute('className'));
+
+        $node = new BlockNode('core/group', ['className' => 'a']);
+        $node->addClassName('')->removeClassName('');
+
+        $this->assertSame('a', $node->getAttribute('className'));
+        $this->assertFalse($node->hasClassName(''));
+        $this->assertFalse($node->hasClassName(' '));
+    }
+
+    public function testClassNamesAreSplitOnAnyHtmlWhitespace(): void
+    {
+        $node = new BlockNode('core/group', ['className' => "a\tb\nc  d\r\ne\ff"]);
+
+        $this->assertSame(['a', 'b', 'c', 'd', 'e', 'f'], $node->getClassNames());
+        $this->assertTrue($node->hasClassName('b'));
+
+        $node->removeClassName('c');
+
+        $this->assertSame('a b d e f', $node->getAttribute('className'));
+    }
+
+    public function testAClassNameHoldingWhitespaceIsThatManyClasses(): void
+    {
+        $node = new BlockNode('core/group', ['className' => 'a']);
+
+        $node->addClassName('x y  a x');
+
+        $this->assertSame(['a', 'x', 'y'], $node->getClassNames());
+        $this->assertTrue($node->hasClassName('x'));
+        $this->assertTrue($node->hasClassName('y a'));
+        $this->assertFalse($node->hasClassName('y z'));
+
+        $node->removeClassName("x\ty");
+
+        $this->assertSame('a', $node->getAttribute('className'));
+
+        $node->removeClassName('z a');
+
+        $this->assertFalse($node->hasAttribute('className'));
+    }
+
     public function testClassNamesCanBeQueried(): void
     {
         $node = new BlockNode('core/paragraph', ['className' => 'a  b']);
