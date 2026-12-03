@@ -44,7 +44,10 @@ final class RoundTripTest extends TestCase
     #[DataProvider('documentProvider')]
     public function testToArrayMatchesParseBlocks(string $document): void
     {
-        $this->assertSame(\parse_blocks($document), BlockNode::createRoot($document)->toArray()['innerBlocks']);
+        $this->assertSame(
+            \parse_blocks($document),
+            \array_map(static fn (BlockNode $block): array => $block->toArray(), BlockNode::createRoot($document)->getInnerBlocks()),
+        );
     }
 
     public function testEveryNodeIsVisitedOnce(): void

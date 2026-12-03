@@ -51,6 +51,10 @@ use Stringable;
  */
 final class BlockNode implements Stringable
 {
+    /**
+     * The name `getBlockName()` gives for a document root. Not a block name: only
+     * `createRoot()` builds a root, and no node can be given or renamed to it.
+     */
     public const string ROOT_BLOCK_NAME = '@root';
 
     /**
@@ -108,9 +112,10 @@ final class BlockNode implements Stringable
      * @param list<array<string, mixed>|BlockNode> $innerBlocks
      * @param list<string|null> $innerContent
      *
-     * @throws InvalidArgumentException When the name would not survive serialization, when a
-     *                                  parsed array does not have the `parse_blocks()` shape or
-     *                                  nests blocks deeper than `MAX_DEPTH`.
+     * @throws InvalidArgumentException When the name would not survive serialization or is the
+     *                                  root name, when a parsed array does not have the
+     *                                  `parse_blocks()` shape or nests blocks deeper than
+     *                                  `MAX_DEPTH`.
      * @throws LogicException When the same node is listed twice, when a child is a root or cannot
      *                        leave its parent, or when a freeform node is given children.
      */
@@ -122,6 +127,19 @@ final class BlockNode implements Stringable
     ) {
 
         $this->blockName = $this->blockNameFrom($blockName);
+        $this->fill($innerBlocks, $innerContent);
+    }
+
+    /**
+     * Gives a node that has just been built its children and its content.
+     *
+     * @param array<mixed> $innerBlocks
+     * @param array<string|null> $innerContent
+     *
+     * @throws InvalidArgumentException|LogicException
+     */
+    private function fill(array $innerBlocks, array $innerContent): void
+    {
         if ($innerBlocks === [] && $innerContent === []) {
             return;
         }
@@ -208,16 +226,30 @@ final class BlockNode implements Stringable
      * root content starts as bare placeholders and serializes back byte for byte. For the same
      * reason a root never gets separator chunks: new top-level siblings are written adjacent,
      * as `serialize_blocks()` does, so a reparse gives back the same children.
+     *
+     * A list of blocks makes a root of them, which is how a few nodes built by hand are given
+     * to a traverser. A node of the list that has a parent is moved, as with the constructor.
+     *
+     * This is the only way to get a root: the root name is refused everywhere else.
+     *
+     * @param string|list<array<string, mixed>|BlockNode> $blocks The markup of a document, or its
+     *                                                            top-level blocks as nodes or
+     *                                                            `parse_blocks()` arrays.
+     *
+     * @throws InvalidArgumentException When the blocks nest deeper than `MAX_DEPTH`, or when a
+     *                                  parsed array is one the constructor rejects.
+     * @throws LogicException When a node of the list is listed twice, is a root or cannot leave
+     *                        its parent.
      */
-    public static function createRoot(string $html): self
+    public static function createRoot(string|array $blocks): self
     {
-        $parsedBlocks = \parse_blocks($html);
+        $blocks = \is_string($blocks) ? \parse_blocks($blocks) : \array_values($blocks);
 
-        return self::create([
-            'blockName' => self::ROOT_BLOCK_NAME,
-            'innerBlocks' => $parsedBlocks,
-            'innerContent' => \array_fill(0, \count($parsedBlocks), null),
-        ]);
+        $root = new self();
+        $root->blockName = self::ROOT_BLOCK_NAME;
+        $root->fill($blocks, \array_fill(0, \count($blocks), null));
+
+        return $root;
     }
 
     /**
@@ -298,16 +330,13 @@ final class BlockNode implements Stringable
      * A name without a namespace is stored as the parser reads it back, in `core`.
      *
      * @throws InvalidArgumentException When the name is invalid or is the root name.
+     * @throws LogicException When this node is a root: named, the document would become one
+     *                        block holding every other.
      */
     public function setBlockName(string $newBlockName): self
     {
-        if ($newBlockName === self::ROOT_BLOCK_NAME) {
-            // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
-            throw new InvalidArgumentException(\sprintf(
-                'Cannot rename a block to "%s": that would drop its delimiters, use BlockNode::createRoot() for a document root.',
-                self::ROOT_BLOCK_NAME,
-            ));
-            // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+        if ($this->isRoot()) {
+            throw new LogicException('Cannot rename a document root: it would become a block holding the whole document. Build that block and give it the inner blocks of the root instead.');
         }
 
         $this->blockName = $this->blockNameFrom($newBlockName);
@@ -957,19 +986,10 @@ final class BlockNode implements Stringable
             throw new InvalidArgumentException('Cannot unserialize a block node: the payload does not describe one.');
         }
 
-        $children = [];
-        foreach ($innerBlocks as $child) {
-            if (!$child instanceof self || $child->blockName === self::ROOT_BLOCK_NAME) {
-                throw new InvalidArgumentException('Cannot unserialize a block node: its inner blocks must be block nodes, none of them a root.');
-            }
-            // A reference in the payload: the same node under two parents, or under itself.
-            if ($child === $this || $child->parent instanceof self) {
-                throw new InvalidArgumentException('Cannot unserialize a block node: the payload lists the same node in two places.');
-            }
-            $children[] = $child;
-        }
+        $children = $this->unserializedChildren($innerBlocks);
 
-        $this->blockName = $this->blockNameFrom($blockName);
+        // The one place besides createRoot() where the root name is read: a root comes back as one.
+        $this->blockName = $blockName === self::ROOT_BLOCK_NAME ? $blockName : $this->blockNameFrom($blockName);
         $this->assertDistinct($children);
         $this->assertChunks($innerContent);
         $innerContent = \array_values($innerContent);
@@ -990,6 +1010,31 @@ final class BlockNode implements Stringable
         }
     }
 
+    /**
+     * The inner blocks of a serialized payload, once checked.
+     *
+     * @param array<mixed> $innerBlocks
+     * @return list<BlockNode>
+     *
+     * @throws InvalidArgumentException
+     */
+    private function unserializedChildren(array $innerBlocks): array
+    {
+        $children = [];
+        foreach ($innerBlocks as $child) {
+            if (!$child instanceof self || $child->blockName === self::ROOT_BLOCK_NAME) {
+                throw new InvalidArgumentException('Cannot unserialize a block node: its inner blocks must be block nodes, none of them a root.');
+            }
+            // A reference in the payload: the same node under two parents, or under itself.
+            if ($child === $this || $child->parent instanceof self) {
+                throw new InvalidArgumentException('Cannot unserialize a block node: the payload lists the same node in two places.');
+            }
+            $children[] = $child;
+        }
+
+        return $children;
+    }
+
     // -------------------------------------------------------------------------
     //  Serialization
     // -------------------------------------------------------------------------
@@ -999,9 +1044,17 @@ final class BlockNode implements Stringable
      * could not read, which it gives as `null`, are an empty array here.
      *
      * @return SerializedBlock
+     *
+     * @throws LogicException When this node is a root, which is a document and not a block: its
+     *                        array would carry the root name, and `serialize_block()` would
+     *                        write it as a delimiter.
      */
     public function toArray(): array
     {
+        if ($this->isRoot()) {
+            throw new LogicException('A document root is not a block and has no parse_blocks() array: take the array of each of its inner blocks, or cast the root to a string.');
+        }
+
         return [
             'blockName' => $this->blockName,
             'attrs' => $this->attrs,
@@ -1156,7 +1209,6 @@ final class BlockNode implements Stringable
             /** @var array<string, mixed> $attrs */
             $attrs = $block['attrs'] ?? [];
             $node = new self($block['blockName'] ?? null, $attrs);
-            $this->assertNotRoot($node->blockName);
 
             $html = $block['innerHTML'] ?? '';
             $content = $block['innerContent'] ?? ($html === '' ? [] : [$html]);
@@ -1201,7 +1253,6 @@ final class BlockNode implements Stringable
             self::assertShape($block);
             /** @var ParsedBlock $block */
             $blockName = $block['blockName'] ?? null;
-            $this->assertNotRoot($blockName);
             $this->blockNameFrom($blockName);
             $this->assertChunks($block['innerContent'] ?? []);
 
@@ -1312,8 +1363,17 @@ final class BlockNode implements Stringable
      */
     private function blockNameFrom(?string $blockName): ?string
     {
-        if ($blockName === null || $blockName === self::ROOT_BLOCK_NAME) {
-            return $blockName;
+        if ($blockName === null) {
+            return null;
+        }
+
+        if ($blockName === self::ROOT_BLOCK_NAME) {
+            // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+            throw new InvalidArgumentException(\sprintf(
+                '"%s" is not a block name: a root has no delimiters to write it in. Use BlockNode::createRoot() for a document root.',
+                self::ROOT_BLOCK_NAME,
+            ));
+            // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
         }
 
         if (\preg_match(self::BLOCK_NAME_PATTERN, $blockName) !== 1) {

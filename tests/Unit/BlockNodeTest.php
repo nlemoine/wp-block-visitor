@@ -300,7 +300,7 @@ final class BlockNodeTest extends TestCase
             'innerHTML' => '',
             'innerContent' => ['Hello'],
         ];
-        $node = new BlockNode('@root', [], [$innerBlock]);
+        $node = BlockNode::createRoot([$innerBlock]);
 
         $this->assertStringContainsString('wp:paragraph', (string) $node);
         $this->assertStringContainsString('Hello', (string) $node);
@@ -1158,19 +1158,89 @@ final class BlockNodeTest extends TestCase
     {
         yield 'append' => [static fn (BlockNode $root): BlockNode => (new BlockNode('core/group'))->appendInnerBlock($root)];
         yield 'constructor' => [static fn (BlockNode $root): BlockNode => new BlockNode('core/group', [], [$root])];
-        yield 'parsed array' => [static fn (): BlockNode => BlockNode::create(['blockName' => 'core/group', 'innerBlocks' => [['blockName' => '@root']]])];
         yield 'wrap' => [static fn (BlockNode $root): BlockNode => BlockNode::wrap($root, 'core/group')];
     }
 
-    public function testRenamingARootMakesItAnOrdinaryBlock(): void
+    public function testARootCannotBeRenamed(): void
     {
         $root = BlockNode::createRoot('<!-- wp:paragraph /-->');
 
-        $root->setBlockName('core/group');
+        try {
+            $root->setBlockName('core/group');
+            $this->fail('The root was renamed.');
+        } catch (LogicException $exception) {
+            $this->assertStringContainsString('Cannot rename a document root', $exception->getMessage());
+        }
 
-        $this->assertFalse($root->isRoot());
-        $this->assertSame('core/group', $root->toArray()['blockName']);
-        $this->assertSame('<!-- wp:group --><!-- wp:paragraph /--><!-- /wp:group -->', (string) $root);
+        $this->assertTrue($root->isRoot());
+        $this->assertSame('<!-- wp:paragraph /-->', (string) $root);
+    }
+
+    /**
+     * @param Closure(): mixed $attempt
+     */
+    #[DataProvider('rootNameProvider')]
+    public function testTheRootNameIsNotABlockName(Closure $attempt): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('"@root" is not a block name');
+
+        $attempt();
+    }
+
+    /**
+     * @return \Iterator<string, array{Closure(): mixed}>
+     */
+    public static function rootNameProvider(): \Iterator
+    {
+        yield 'constructor' => [static fn (): BlockNode => new BlockNode('@root')];
+        yield 'constructor with children' => [static fn (): BlockNode => new BlockNode(BlockNode::ROOT_BLOCK_NAME, [], [new BlockNode('core/a')])];
+        yield 'parsed array' => [static fn (): BlockNode => BlockNode::create(['blockName' => '@root'])];
+        yield 'nested parsed array' => [static fn (): BlockNode => BlockNode::create(['blockName' => 'core/group', 'innerBlocks' => [['blockName' => '@root']]])];
+        yield 'wrap' => [static fn (): BlockNode => BlockNode::wrap(new BlockNode('core/a'), '@root')];
+        yield 'rename' => [static fn (): BlockNode => (new BlockNode('core/a'))->setBlockName('@root')];
+        yield 'appended array' => [static fn (): BlockNode => (new BlockNode('core/group'))->appendInnerBlocks([['blockName' => '@root']])];
+    }
+
+    public function testARootIsNotABlockAndHasNoArray(): void
+    {
+        $root = BlockNode::createRoot('<!-- wp:paragraph /-->');
+
+        $this->assertSame([\parse_blocks('<!-- wp:paragraph /-->')[0]], \array_map(static fn (BlockNode $block): array => $block->toArray(), $root->getInnerBlocks()));
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('A document root is not a block');
+
+        $root->toArray();
+    }
+
+    public function testARootCanBeMadeOfNodesAndParsedArrays(): void
+    {
+        $paragraph = new BlockNode('core/paragraph', [], [], ['<p>a</p>']);
+        $home = new BlockNode('core/group', [], [$paragraph]);
+
+        $root = BlockNode::createRoot([$paragraph, ['blockName' => 'core/separator', 'innerContent' => ['<hr/>']]]);
+
+        $this->assertTrue($root->isRoot());
+        $this->assertSame($root, $paragraph->getParent());
+        $this->assertSame([], $home->getInnerBlocks());
+        $this->assertSame([null, null], $root->getInnerContent());
+        $this->assertSame('<!-- wp:paragraph --><p>a</p><!-- /wp:paragraph --><!-- wp:separator --><hr/><!-- /wp:separator -->', (string) $root);
+        $this->assertSame((string) $root, (string) BlockNode::createRoot((string) $root));
+    }
+
+    public function testARootMadeOfNothingIsEmpty(): void
+    {
+        $this->assertSame('', (string) BlockNode::createRoot([]));
+        $this->assertSame([], BlockNode::createRoot('')->getInnerBlocks());
+    }
+
+    public function testARootRefusesAnotherRootAmongItsBlocks(): void
+    {
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('Cannot add a root node to "@root"');
+
+        BlockNode::createRoot([BlockNode::createRoot('<!-- wp:paragraph /-->')]);
     }
 
     #[DataProvider('blankMarkupProvider')]
@@ -1248,7 +1318,7 @@ final class BlockNodeTest extends TestCase
         yield ['', 'Invalid block name'];
         yield ['core/paragraph/extra', 'Invalid block name'];
         yield ["core/paragraph\n", 'Invalid block name'];
-        yield ['@root', 'Cannot rename a block to "@root"'];
+        yield ['@root', '"@root" is not a block name'];
     }
 
     #[DataProvider('validBlockNameProvider')]
@@ -1954,7 +2024,7 @@ final class BlockNodeTest extends TestCase
     {
         yield 'invalid name' => [['blockName' => 'Not Valid'], InvalidArgumentException::class];
         yield 'invalid chunk' => [['blockName' => 'core/paragraph', 'innerContent' => [5]], InvalidArgumentException::class];
-        yield 'nested root' => [['blockName' => 'core/group', 'innerBlocks' => [['blockName' => '@root']]], LogicException::class];
+        yield 'nested root name' => [['blockName' => 'core/group', 'innerBlocks' => [['blockName' => '@root']]], InvalidArgumentException::class];
     }
 
     public function testANodeListedTwiceAcrossParsedArraysIsRejectedBeforeAnythingMoves(): void
@@ -2328,9 +2398,9 @@ final class BlockNodeTest extends TestCase
                     'blockName' => BlockNode::ROOT_BLOCK_NAME,
                 ],
             ]);
-            $this->fail('The nested root was accepted.');
-        } catch (LogicException $exception) {
-            $this->assertStringContainsString('use its inner blocks instead', $exception->getMessage());
+            $this->fail('The root name was accepted.');
+        } catch (InvalidArgumentException $exception) {
+            $this->assertStringContainsString('is not a block name', $exception->getMessage());
         }
 
         $this->assertSame($home, $paragraph->getParent());
@@ -2681,7 +2751,7 @@ final class BlockNodeTest extends TestCase
             'innerContent' => [null],
         ], 'its inner blocks must be block nodes, none of them a root');
         yield 'inner block that is a root' => $payload([
-            'innerBlocks' => [new BlockNode(BlockNode::ROOT_BLOCK_NAME)],
+            'innerBlocks' => [BlockNode::createRoot('')],
             'innerContent' => [null],
         ], 'its inner blocks must be block nodes, none of them a root');
         yield 'chunk of another type' => $payload([
