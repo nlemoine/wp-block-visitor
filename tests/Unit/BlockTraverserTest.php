@@ -782,6 +782,72 @@ HTML
         (new BlockTraverser($visitor))->traverse(self::GROUP);
     }
 
+    /**
+     * The tree refuses the value after the hook has returned, and for `leave()` after the whole
+     * sibling list has been visited: nothing in the stack trace says which visitor returned it.
+     */
+    #[DataProvider('hookProvider')]
+    public function testAReturnedValueTheTreeRefusesNamesTheVisitorAndTheHook(string $hook): void
+    {
+        $root = BlockNode::createRoot(self::TWO_TOP_LEVEL);
+        $heading = $root->getInnerBlocks()[2];
+        $taken = static fn (BlockNode $block): ?BlockNode => \str_contains($block->getInnerHTML(), '<p>A</p>') ? $heading : null;
+        $visitor = $hook === 'enter' ? $this->logger(enter: $taken) : $this->logger(leave: $taken);
+
+        try {
+            (new BlockTraverser($visitor))->traverse($root);
+            $this->fail('A child of the locked grandparent should be refused');
+        } catch (LogicException $exception) {
+            $this->assertStringStartsWith(
+                \sprintf('%s::%s() returned a value the tree refuses. Cannot move block "core/heading" out of "@root"', RecordingVisitor::class, $hook),
+                $exception->getMessage(),
+            );
+            $this->assertInstanceOf(LogicException::class, $exception->getPrevious());
+        }
+
+        $this->assertSame($root, $heading->getParent());
+        $this->assertSame(self::TWO_TOP_LEVEL, (string) $root);
+    }
+
+    /**
+     * @return \Iterator<string, array{string}>
+     */
+    public static function hookProvider(): \Iterator
+    {
+        yield 'enter()' => ['enter'];
+        yield 'leave()' => ['leave'];
+    }
+
+    #[DataProvider('hookProvider')]
+    public function testAValueAHookMayNotReturnNamesTheVisitor(string $hook): void
+    {
+        $visitor = $hook === 'enter'
+            ? $this->logger(enter: static fn (): Traversal => Traversal::Remove)
+            : $this->logger(leave: static fn (): Traversal => Traversal::SkipChildren);
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage(\sprintf('%s::%s() cannot return Traversal::', RecordingVisitor::class, $hook));
+
+        (new BlockTraverser($visitor))->traverse(self::GROUP);
+    }
+
+    public function testBuildingAHolderOfTheCurrentBlockByHandPointsToWrap(): void
+    {
+        $root = BlockNode::createRoot(self::GROUP);
+        $visitor = $this->logger(
+            leave: static fn (BlockNode $block): ?BlockNode => $block->getBlockName() === 'core/paragraph' ? new BlockNode('core/group', [], [$block]) : null,
+        );
+
+        try {
+            (new BlockTraverser($visitor))->traverse($root);
+            $this->fail('A block cannot be taken out of the list being visited');
+        } catch (LogicException $exception) {
+            $this->assertStringContainsString('return BlockNode::wrap() of it from leave()', $exception->getMessage());
+        }
+
+        $this->assertSame(self::GROUP, (string) $root);
+    }
+
     public function testLeaveReturningAListWithSomethingElseThanANodeIsRejected(): void
     {
         $visitor = $this->logger(leave: static fn (BlockNode $block): ?array => $block->getBlockName() === 'core/heading' ? [$block, 'oops'] : null);

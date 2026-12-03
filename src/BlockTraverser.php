@@ -131,7 +131,11 @@ final readonly class BlockTraverser
             $parent->unlockChildren();
         }
 
-        $parent->applyReplacements($replacements);
+        try {
+            $parent->applyReplacements($replacements);
+        } catch (LogicException $exception) {
+            throw $this->blamed($visitor, 'leave', $exception); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
+        }
 
         return $stopped;
     }
@@ -150,13 +154,13 @@ final readonly class BlockTraverser
             }
 
             if ($result === Traversal::Remove) {
-                throw new LogicException('enter() cannot return Traversal::Remove, remove nodes from leave().');
+                throw new LogicException(\sprintf('%s cannot return Traversal::Remove, remove nodes from leave().', $this->hook($visitor, 'enter'))); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
             }
 
             if ($result instanceof BlockNode && $result !== $child) {
-                $this->assertNotSibling($parent, $result, 'enter');
-                $this->assertNotHolding($result, $child);
-                $this->replaceUnlocked($parent, $index, $result);
+                $this->assertNotSibling($parent, $result, $this->hook($visitor, 'enter'));
+                $this->assertNotHolding($result, $child, $visitor);
+                $this->replaceUnlocked($parent, $index, $result, $visitor);
                 $child = $result;
             }
 
@@ -171,7 +175,7 @@ final readonly class BlockTraverser
             }
 
             if ($result === Traversal::SkipChildren) {
-                throw new LogicException('leave() cannot return Traversal::SkipChildren, the children have already been visited.');
+                throw new LogicException(\sprintf('%s cannot return Traversal::SkipChildren, the children have already been visited.', $this->hook($visitor, 'leave'))); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
             }
 
             if ($result === Traversal::Remove) {
@@ -179,7 +183,7 @@ final readonly class BlockTraverser
             } elseif (\is_array($result)) {
                 $replacements[$index] = $this->replacementList($parent, $result, $child, $visitor);
             } elseif ($result instanceof BlockNode && $result !== $child) {
-                $this->assertNotSibling($parent, $result, 'leave');
+                $this->assertNotSibling($parent, $result, $this->hook($visitor, 'leave'));
                 $replacements[$index] = [$result];
             }
         }
@@ -191,14 +195,39 @@ final readonly class BlockTraverser
      * Applies what `enter()` returned right away, since its children are visited next. Only this
      * one lock is lifted: if the parent is also locked by an outer pass, the change still fails.
      */
-    private function replaceUnlocked(BlockNode $parent, int $index, BlockNode $node): void
+    private function replaceUnlocked(BlockNode $parent, int $index, BlockNode $node, BlockVisitorInterface $visitor): void
     {
         $parent->unlockChildren();
         try {
             $parent->replaceInnerBlockAt($index, $node);
+        } catch (LogicException $exception) {
+            throw $this->blamed($visitor, 'enter', $exception); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
         } finally {
             $parent->lockChildren();
         }
+    }
+
+    /**
+     * How a hook is named in an exception message. A returned value is refused once the hook has
+     * returned, so the visitor is not in the stack trace: the message is where it can be found.
+     */
+    private function hook(BlockVisitorInterface $visitor, string $hook): string
+    {
+        return \sprintf('%s::%s()', \get_debug_type($visitor), $hook);
+    }
+
+    /**
+     * The refusal of a returned value by the tree, said again with the hook that returned it.
+     * What `leave()` returned is applied after the whole sibling list has been visited, far from
+     * the call that returned it.
+     */
+    private function blamed(BlockVisitorInterface $visitor, string $hook, LogicException $exception): LogicException
+    {
+        return new LogicException(
+            \sprintf('%s returned a value the tree refuses. %s', $this->hook($visitor, $hook), $exception->getMessage()),
+            0,
+            $exception,
+        );
     }
 
     /**
@@ -208,7 +237,7 @@ final readonly class BlockTraverser
      *
      * @throws LogicException
      */
-    private function assertNotHolding(BlockNode $node, BlockNode $current): void
+    private function assertNotHolding(BlockNode $node, BlockNode $current, BlockVisitorInterface $visitor): void
     {
         $pending = $node->getInnerBlocks();
         while ($pending !== []) {
@@ -220,7 +249,8 @@ final readonly class BlockTraverser
 
             // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
             throw new LogicException(\sprintf(
-                'enter() cannot return a node that holds the current one ("%s" inside "%s"): it would be visited again. Wrap from leave() instead.',
+                '%s cannot return a node that holds the current one ("%s" inside "%s"): it would be visited again. Wrap from leave() instead.',
+                $this->hook($visitor, 'enter'),
                 $current->getBlockName() ?? '(freeform)',
                 $node->getBlockName() ?? '(freeform)',
             ));
@@ -241,7 +271,7 @@ final readonly class BlockTraverser
 
         // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
         throw new LogicException(\sprintf(
-            '%s() cannot return a sibling of the current node ("%s" under "%s"), return a copy or a new node instead.',
+            '%s cannot return a sibling of the current node ("%s" under "%s"), return a copy or a new node instead.',
             $hook,
             $node->getBlockName() ?? '(freeform)',
             $parent->getBlockName() ?? '(freeform)',
@@ -262,8 +292,8 @@ final readonly class BlockTraverser
             if (!$node instanceof BlockNode) {
                 // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
                 throw new LogicException(\sprintf(
-                    '%s::leave() returned a list holding %s at position %d, only BlockNode instances are allowed.',
-                    $visitor::class,
+                    '%s returned a list holding %s at position %d, only BlockNode instances are allowed.',
+                    $this->hook($visitor, 'leave'),
                     \get_debug_type($node),
                     $position,
                 ));
@@ -271,7 +301,7 @@ final readonly class BlockTraverser
             }
 
             if ($node !== $child) {
-                $this->assertNotSibling($parent, $node, 'leave');
+                $this->assertNotSibling($parent, $node, $this->hook($visitor, 'leave'));
             }
             $nodes[] = $node;
         }

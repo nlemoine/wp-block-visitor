@@ -1598,7 +1598,7 @@ final class BlockNode implements Stringable
         if ($parent instanceof self && $parent !== $this && $parent->childrenLocks > 0 && $parent->indexOf($node) !== null) {
             // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
             throw new LogicException(\sprintf(
-                'Cannot move block "%s" out of "%s" while a visitor is visiting its children: return a copy or a new node instead.',
+                'Cannot move block "%s" out of "%s" while a visitor is visiting its children. To put it inside a new block, return BlockNode::wrap() of it from leave(); to have it somewhere else as well, use a clone.',
                 $node->label(),
                 $parent->label(),
             ));
