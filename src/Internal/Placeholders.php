@@ -37,15 +37,15 @@ final class Placeholders
      * Position of the placeholder of the given child.
      *
      * @param list<string|null> $content
-     * @param int $total Number of placeholders in the list.
+     * @param int $children Number of children, which is the number of placeholders in the list.
      *
      * @throws LogicException When the list has no such placeholder.
      */
-    public static function position(array $content, int $child, int $total): int
+    public static function position(array $content, int $child, int $children): int
     {
         // Scanning from the nearer end keeps appending and removing in reverse order linear
         // on lists with many children, where scanning from the start is quadratic.
-        if ($child * 2 < $total) {
+        if ($child * 2 < $children) {
             $seen = -1;
             foreach ($content as $position => $chunk) {
                 if ($chunk === null && ++$seen === $child) {
@@ -53,7 +53,7 @@ final class Placeholders
                 }
             }
         } else {
-            $seen = $total;
+            $seen = $children;
             for ($position = \count($content) - 1; $position >= 0; $position--) {
                 if ($content[$position] === null && --$seen === $child) {
                     return $position;
@@ -142,8 +142,13 @@ final class Placeholders
      * Inserts placeholders for `$count` new children before child `$index`, or after the last
      * one when the index equals the number of children.
      *
+     * The edits of one child all take their arguments in the same order: the list, the child,
+     * how many placeholders it gets, how many children the list has, the separator.
+     *
      * @param list<string|null> $content
      * @param-out list<string|null> $content
+     * @param int $count Number of placeholders to insert.
+     * @param int $children Number of children in the list before the insertion.
      * @param string $separator The one `separator()` gave for the list before any child was taken out of it.
      */
     public static function insert(array &$content, int $index, int $count, int $children, string $separator): void
@@ -168,9 +173,11 @@ final class Placeholders
      *
      * @param list<string|null> $content
      * @param-out list<string|null> $content
+     * @param int $count Number of placeholders the child gets.
+     * @param int $children Number of children in the list before the replacement.
      * @param string $separator The one `separator()` gave for the list before any child was taken out of it.
      */
-    public static function replace(array &$content, int $child, int $children, int $count, string $separator): void
+    public static function replace(array &$content, int $child, int $count, int $children, string $separator): void
     {
         if ($count === 1) {
             return;
@@ -195,7 +202,8 @@ final class Placeholders
      * already final when a placeholder is removed, and everything on the left is untouched.
      *
      * @param list<string|null> $content
-     * @param array<int, int> $counts
+     * @param array<int, int> $counts Number of placeholders each child gets, keyed by child.
+     * @param int $children Number of children in the list before the replacements.
      * @return list<string|null>
      */
     public static function replaceMany(array $content, array $counts, int $children, bool $root): array

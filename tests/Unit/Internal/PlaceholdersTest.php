@@ -113,7 +113,7 @@ final class PlaceholdersTest extends TestCase
     {
         $content = self::GROUP;
 
-        Placeholders::replace($content, $child, 3, $count, Placeholders::separator($content, false));
+        Placeholders::replace($content, $child, $count, 3, Placeholders::separator($content, false));
 
         $this->assertSame($expected, $content);
     }
@@ -186,7 +186,7 @@ final class PlaceholdersTest extends TestCase
             $total = $children;
             \krsort($counts);
             foreach ($counts as $child => $count) {
-                Placeholders::replace($oneByOne, $child, $total, $count, Placeholders::separator($oneByOne, false));
+                Placeholders::replace($oneByOne, $child, $count, $total, Placeholders::separator($oneByOne, false));
                 $total += $count - 1;
             }
 

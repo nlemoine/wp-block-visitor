@@ -1189,7 +1189,7 @@ final class BlockNode implements Stringable
             return;
         }
 
-        Placeholders::replace($this->innerContent, $index, \count($this->innerBlocks), \count($replacements), $separator);
+        Placeholders::replace($this->innerContent, $index, \count($replacements), \count($this->innerBlocks), $separator);
         \array_splice($this->innerBlocks, $index, 1, $replacements);
     }
 
