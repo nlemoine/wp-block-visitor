@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use n5s\BlockVisitor\BlockTraverser;
+use n5s\BlockVisitor\Examples\AccordionToDetailsVisitor;
 use n5s\BlockVisitor\Examples\AttachmentIdVisitor;
 use n5s\BlockVisitor\Examples\DepthVisitor;
 use n5s\BlockVisitor\Examples\GalleryVisitor;
@@ -124,6 +125,22 @@ WP_CLI::add_command('visitor', new class () {
 
         WP_CLI::line(sprintf('%d attachment IDs: %s', count($visitor->getIds()), implode(', ', $visitor->getIds())));
         WP_CLI::line('Call $visitor->prime() before rendering to load them all with one query.');
+    }
+
+    /**
+     * Migrates a third-party accordion to core details blocks.
+     *
+     * ## EXAMPLES
+     *
+     *     wp visitor migrate
+     *
+     * @when before_wp_load
+     */
+    public function migrate(): void
+    {
+        $traverser = new BlockTraverser(new AccordionToDetailsVisitor());
+
+        echo $traverser->traverse($this->getDemoContent('accordion.html')); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
     }
 
     private function getDemoContent(string $file = 'demo.html'): string

@@ -202,6 +202,35 @@ The `toArray()` of a root node is a block named `@root`; the `parse_blocks()` eq
 
 ## Examples
 
+### Migrate a block to another
+
+[`examples/AccordionToDetailsVisitor.php`](examples/AccordionToDetailsVisitor.php) replaces a third-party accordion with core `details` blocks: each `acme/accordion-item` becomes a `core/details` that keeps its inner blocks, and the `acme/accordion` around them is unwrapped. It shows the moves a migration usually needs: renaming a block, converting its attributes, rewriting its own markup around untouched children, unwrapping a parent from `leave()`, and passing a fact from a parent to its children through the visitor state (an exclusive accordion becomes a shared `name` on its details).
+
+The target block decides where each value goes. `core/details` reads its summary and its `name` from the HTML, not from the delimiter, so the migration writes them into the markup and keeps only `showContent` as an attribute. Check the target's `block.json`: an attribute with a `source` must be in the markup, and a value left in the delimiter instead is ignored.
+
+Running it over every post:
+
+```php
+$traverser = new BlockTraverser(new AccordionToDetailsVisitor());
+
+$types = ['post', 'page', 'wp_block', 'wp_template', 'wp_template_part'];
+
+foreach (get_posts(['post_type' => $types, 'post_status' => 'any', 's' => 'wp:acme/accordion', 'numberposts' => -1, 'fields' => 'ids']) as $id) {
+    $before = get_post_field('post_content', $id, 'raw');
+    $after = (string) $traverser->traverse($before);
+
+    if ($after !== $before) {
+        wp_update_post(wp_slash(['ID' => $id, 'post_content' => $after]));
+    }
+}
+```
+
+- List the post types yourself: `'any'` skips the ones excluded from search, synced patterns (`wp_block`) and templates included, and blocks live there too.
+- `wp_update_post()` unslashes its input, and serialized attributes escape characters such as `<` or `&` as `\u003c` or `\u0026`: without `wp_slash()` the backslashes are stripped and the values come back as `u003c`.
+- On save, the content goes through kses unless the current user has `unfiltered_html`. From WP-CLI, there is no user by default: pass `--user` with an administrator (a super admin on multisite), or markup the editor allows can be stripped.
+- Untouched blocks come back byte for byte, so comparing the strings tells which posts changed. Run once without saving to review them, and keep the migration idempotent, as this one is, so a second run is a no-op.
+- For post types that support revisions, `wp_update_post()` stores one, so a migrated post can be restored from the editor.
+
 ### Prime the attachment cache for a list of posts
 
 WordPress already primes the attachments of one post, but late and partially: `wp_filter_content_tags()` runs on `the_content` after `do_blocks()` and only sees `<img>` tags carrying a `wp-image-{ID}` class. Render callbacks that read the attachment before that, such as `core/video` or `core/image` with the lightbox enabled, still query it one by one, and nothing primes across posts. Collecting the IDs of a whole list of posts before the loop loads every attachment and its meta in two queries. The visitor is not shipped with the package: copy [`examples/AttachmentIdVisitor.php`](examples/AttachmentIdVisitor.php) into your project under your own namespace.
@@ -230,6 +259,7 @@ wp visitor gallery --require=examples/cli.php  # expand a gallery into image blo
 wp visitor wrap --require=examples/cli.php     # wrap top-level paragraphs in groups
 wp visitor remove --require=examples/cli.php   # remove every paragraph, print the tree
 wp visitor ids --require=examples/cli.php      # collect the attachment IDs of a fixture
+wp visitor migrate --require=examples/cli.php  # migrate an accordion to details blocks
 ```
 
 Run the tests before (`composer install && composer test`) so a WordPress instance can be found.
