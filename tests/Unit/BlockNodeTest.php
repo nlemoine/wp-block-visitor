@@ -238,7 +238,7 @@ final class BlockNodeTest extends TestCase
         yield 'create' => [static fn (): BlockNode => BlockNode::create(['blockName' => 'core/paragraph', 'innerContent' => [false]])];
     }
 
-    public function testClearContent(): void
+    public function testClearInnerContent(): void
     {
         $node = new BlockNode('core/paragraph', [], [], ['<p>', 'Some content', '</p>']);
         $node->clearInnerContent();
@@ -664,7 +664,7 @@ final class BlockNodeTest extends TestCase
         $this->assertSame($children, $group->getInnerBlocks());
     }
 
-    public function testClearContentKeepsThePlaceholders(): void
+    public function testClearInnerContentKeepsThePlaceholders(): void
     {
         $group = $this->group();
 
@@ -1176,6 +1176,44 @@ final class BlockNodeTest extends TestCase
         yield 'wrap' => [static fn (BlockNode $root): BlockNode => BlockNode::wrap($root, 'core/group')];
     }
 
+    public function testAChildCanBeRemovedByIdentity(): void
+    {
+        $group = BlockNode::createFromString('<!-- wp:group --><div><!-- wp:paragraph --><p>a</p><!-- /wp:paragraph -->' . "\n\n" . '<!-- wp:paragraph --><p>b</p><!-- /wp:paragraph --></div><!-- /wp:group -->');
+        [$a, $b] = $group->getInnerBlocks();
+
+        $this->assertSame($group, $group->removeInnerBlock($a));
+
+        $this->assertSame([$b], $group->getInnerBlocks());
+        $this->assertNull($a->getParent());
+        $this->assertSame(['<div>', null, '</div>'], $group->getInnerContent());
+    }
+
+    public function testRemovingANodeThatIsNotAChildIsRefused(): void
+    {
+        $group = BlockNode::createFromString('<!-- wp:group --><div><!-- wp:columns --><!-- wp:column /--><!-- /wp:columns --></div><!-- /wp:group -->');
+        $grandchild = $group->getInnerBlocks()[0]->getInnerBlocks()[0];
+
+        try {
+            $group->removeInnerBlock($grandchild);
+            $this->fail('A grandchild was removed.');
+        } catch (InvalidArgumentException $exception) {
+            $this->assertSame('Cannot remove block "core/column" from "core/group": it is not one of its inner blocks.', $exception->getMessage());
+        }
+
+        $this->assertCount(1, $group->getInnerBlocks());
+        $this->assertSame($group->getInnerBlocks()[0], $grandchild->getParent());
+    }
+
+    public function testAFreeformNodeIsOneWithoutAName(): void
+    {
+        $root = BlockNode::createRoot("<!-- wp:paragraph /-->\n\n<!-- wp:paragraph /-->");
+
+        $this->assertSame([false, true, false], \array_map(static fn (BlockNode $block): bool => $block->isFreeform(), $root->getInnerBlocks()));
+        $this->assertFalse($root->isFreeform());
+        $this->assertTrue((new BlockNode())->isFreeform());
+        $this->assertFalse((new BlockNode())->setBlockName('paragraph')->isFreeform());
+    }
+
     public function testARootCannotBeRenamed(): void
     {
         $root = BlockNode::createRoot('<!-- wp:paragraph /-->');
@@ -1580,7 +1618,7 @@ final class BlockNodeTest extends TestCase
         $this->assertCount(2, \parse_blocks((string) $root));
     }
 
-    public function testClearContentOnAParsedRootChangesNothing(): void
+    public function testClearInnerContentOnAParsedRootChangesNothing(): void
     {
         $html = "<!-- wp:a /-->\n\n<!-- wp:b /-->";
         $root = BlockNode::createRoot($html);

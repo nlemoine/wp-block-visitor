@@ -359,6 +359,15 @@ final class BlockNode implements Stringable
         return $this->blockName === self::ROOT_BLOCK_NAME;
     }
 
+    /**
+     * Whether the node is freeform content: HTML outside of any block, which has no name and no
+     * delimiters. The parser builds one for the text, and for the whitespace, between blocks.
+     */
+    public function isFreeform(): bool
+    {
+        return $this->blockName === null;
+    }
+
     public function getParent(): ?BlockNode
     {
         return $this->parent;
@@ -598,6 +607,28 @@ final class BlockNode implements Stringable
      */
     public function removeInnerBlockAt(int $index): self
     {
+        return $this->replaceInnerBlockAt($index);
+    }
+
+    /**
+     * Removes the given child, compared by identity.
+     *
+     * @throws InvalidArgumentException When the node is not a child of this one.
+     * @throws LogicException When a visitor is visiting the children.
+     */
+    public function removeInnerBlock(BlockNode $child): self
+    {
+        $index = $this->indexOf($child);
+        if ($index === null) {
+            // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+            throw new InvalidArgumentException(\sprintf(
+                'Cannot remove block "%s" from "%s": it is not one of its inner blocks.',
+                $child->label(),
+                $this->label(),
+            ));
+            // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+        }
+
         return $this->replaceInnerBlockAt($index);
     }
 
