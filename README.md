@@ -221,7 +221,7 @@ Block names must look like `paragraph`, `core/paragraph` or `my_plugin/my_block`
 $block->toArray();  // parse_blocks() shape
 ```
 
-A root is a document, not a block, so `toArray()` throws a `LogicException` on it. The `parse_blocks()` equivalent of the document is the array of each top-level block: `array_map(fn (BlockNode $block) => $block->toArray(), $root->getInnerBlocks())`. One difference with the parser: attributes it could not read, which it gives as `null`, come back as an empty array.
+A root is a document, not a block, so `toArray()` throws a `LogicException` on it. The `parse_blocks()` equivalent of the document is the array of each top-level block: `array_map(fn (BlockNode $block) => $block->toArray(), $root->getInnerBlocks())`. One difference with the parser: attributes it could not read, which it gives as `null`, come back as an empty array. And one with `serialize_blocks()`: attributes whose keys are all numeric and in order stay a JSON object (`{"0":"a"}`), where WordPress writes a list (`["a"]`) and its own parser then no longer reads the block.
 
 ## Examples
 
