@@ -13,3 +13,5 @@
 /phpbench.json.dist  export-ignore
 /benchmarks          export-ignore
 /grumphp.yml         export-ignore
+/release-please-config.json export-ignore
+/.release-please-manifest.json export-ignore
