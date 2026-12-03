@@ -494,7 +494,16 @@ final class BlockNode implements Stringable
      */
     public function insertInnerBlockAt(int $index, BlockNode ...$nodes): self
     {
-        $nodes = \array_values($nodes);
+        return $this->insertNodes($index, \array_values($nodes));
+    }
+
+    /**
+     * @param list<BlockNode> $nodes
+     * @param string|null $separator The separator of the list, when the caller read it before an
+     *                               own child nested in a parsed array was taken out of it.
+     */
+    private function insertNodes(int $index, array $nodes, ?string $separator = null): self
+    {
         if ($nodes === []) {
             return $this;
         }
@@ -523,7 +532,7 @@ final class BlockNode implements Stringable
         }
 
         // Read before the own children are taken out: the separator is the one its siblings used.
-        $separator = Placeholders::separator($this->innerContent, $this->isRoot());
+        $separator ??= Placeholders::separator($this->innerContent, $this->isRoot());
 
         $index = $this->removeOwnChildren($nodes, $index);
         if ($count === 0) {
@@ -563,10 +572,13 @@ final class BlockNode implements Stringable
      */
     public function appendInnerBlocks(array $blocks): self
     {
-        // Built first: an own child nested in one of the arrays leaves the list, which shortens it.
+        // Building the arrays takes an own child nested in one of them out of the list. The
+        // separator is read before, as its siblings used it, and the index after, on the list
+        // that is left.
+        $separator = Placeholders::separator($this->innerContent, $this->isRoot());
         $nodes = $this->toNodes($blocks);
 
-        return $this->insertInnerBlockAt(\count($this->innerBlocks), ...$nodes);
+        return $this->insertNodes(\count($this->innerBlocks), $nodes, $separator);
     }
 
     /**
@@ -585,7 +597,10 @@ final class BlockNode implements Stringable
      */
     public function prependInnerBlocks(array $blocks): self
     {
-        return $this->insertInnerBlockAt(0, ...$this->toNodes($blocks));
+        // Read before the arrays are built, see appendInnerBlocks().
+        $separator = Placeholders::separator($this->innerContent, $this->isRoot());
+
+        return $this->insertNodes(0, $this->toNodes($blocks), $separator);
     }
 
     /**
@@ -605,8 +620,11 @@ final class BlockNode implements Stringable
     public function setInnerBlocks(array $innerBlocks): self
     {
         $this->assertUnlocked();
-        // Counted before toNodes(), which takes an own child nested in a parsed array out of the list.
+        // Kept from before toNodes(), which takes an own child nested in a parsed array out of
+        // the list and its placeholder out of the content: the new list is laid out on the
+        // content as it was, like one that only holds nodes.
         $before = \count($this->innerBlocks);
+        $content = $this->innerContent;
         $new = $this->toNodes($innerBlocks);
         $this->assertDistinct($new);
         foreach ($new as $node) {
@@ -614,8 +632,9 @@ final class BlockNode implements Stringable
         }
 
         $old = $this->innerBlocks;
+        $this->innerContent = $content;
 
-        if (\count($new) !== $before || \count($old) !== $before) {
+        if (\count($new) !== $before) {
             if ($before === 0) {
                 $this->splitEmptyContainer();
             }

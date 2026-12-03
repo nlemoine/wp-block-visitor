@@ -1991,6 +1991,70 @@ final class BlockNodeTest extends TestCase
         $this->assertSame($group, $b->getParent());
     }
 
+    public function testSetInnerBlocksLeavesTheContentUntouchedWhenAnOwnChildIsNestedInAParsedArray(): void
+    {
+        $content = ['<div>', null, '<hr/>', null, '</div>'];
+        $group = new BlockNode('core/group', [], [new BlockNode('core/a'), new BlockNode('core/b')], $content);
+        [$a, $b] = $group->getInnerBlocks();
+
+        $group->setInnerBlocks([['blockName' => 'core/quote', 'innerBlocks' => [$a]], $b]);
+
+        // Same number of children: the content is the one a list of plain nodes would leave.
+        $this->assertSame($content, $group->getInnerContent());
+
+        $group->setInnerBlocks([['blockName' => 'core/cover', 'innerBlocks' => [$b]], $group->getInnerBlocks()[0]]);
+
+        $this->assertSame($content, $group->getInnerContent());
+        $this->assertSame(['core/cover', 'core/quote'], \array_map(static fn (BlockNode $block): ?string => $block->getBlockName(), $group->getInnerBlocks()));
+    }
+
+    public function testSetInnerBlocksLaysANewCountOutOnTheContentAsItWasWhenAnOwnChildIsNested(): void
+    {
+        $build = static fn (): BlockNode => new BlockNode('core/list', [], [new BlockNode('core/a'), new BlockNode('core/b'), new BlockNode('core/c')], ["\n<ul>", null, "\n", null, "\n", null, "</ul>\n"]);
+
+        $plain = $build();
+        [$a, , $c] = $plain->getInnerBlocks();
+        $plain->setInnerBlocks([$a, $c]);
+
+        $nested = $build();
+        [$a, , $c] = $nested->getInnerBlocks();
+        $nested->setInnerBlocks([['blockName' => 'core/quote', 'innerBlocks' => [$a]], $c]);
+
+        $this->assertSame(["\n<ul>", null, "\n", null, "</ul>\n"], $plain->getInnerContent());
+        $this->assertSame($plain->getInnerContent(), $nested->getInnerContent());
+    }
+
+    /**
+     * @param 'appendInnerBlocks'|'prependInnerBlocks' $method
+     */
+    #[DataProvider('nestedOwnChildProvider')]
+    public function testAnOwnChildNestedInAParsedArrayKeepsTheSeparatorOfItsSiblings(string $method, int $nested): void
+    {
+        $build = static fn (): BlockNode => new BlockNode('core/list', [], [new BlockNode('core/a'), new BlockNode('core/b')], ["\n<ul>", null, "\n", null, "</ul>\n"]);
+
+        // Left with one child, the list has no separator to read: it is the one the two used.
+        $plain = $build();
+        $plain->{$method}([$plain->getInnerBlocks()[$nested]]);
+
+        $wrapped = $build();
+        $wrapped->{$method}([['blockName' => 'core/quote', 'innerBlocks' => [$wrapped->getInnerBlocks()[$nested]]]]);
+
+        $this->assertSame(["\n<ul>", null, "\n", null, "</ul>\n"], $plain->getInnerContent());
+        $this->assertSame($plain->getInnerContent(), $wrapped->getInnerContent());
+        $this->assertCount(2, $wrapped->getInnerBlocks());
+    }
+
+    /**
+     * @return \Iterator<string, array{string, int}>
+     */
+    public static function nestedOwnChildProvider(): \Iterator
+    {
+        yield 'first child appended' => ['appendInnerBlocks', 0];
+        yield 'last child appended' => ['appendInnerBlocks', 1];
+        yield 'first child prepended' => ['prependInnerBlocks', 0];
+        yield 'last child prepended' => ['prependInnerBlocks', 1];
+    }
+
     public function testMovingManyChildrenToAnotherParentStaysLinear(): void
     {
         $time = function (int $count): float {
