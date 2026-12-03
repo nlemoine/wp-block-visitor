@@ -11,12 +11,16 @@ use n5s\BlockVisitor\Visitor\Traversal;
 /**
  * Collects the attachment IDs referenced by block attributes.
  *
- * WordPress resolves each media block on render with its own `get_post()` call,
- * one query per block. Collecting the IDs in one pass and priming the post cache
- * turns those N queries into a single one:
+ * WordPress primes attachments only after `do_blocks()`, from the `wp-image-{ID}`
+ * classes of the rendered `<img>` tags, and never across posts. Collecting the
+ * IDs of a list of posts and priming before the loop loads every attachment and
+ * its meta in two queries:
  *
  *     $visitor = new AttachmentIdVisitor();
- *     (new BlockTraverser($visitor))->traverse($post->post_content);
+ *     $traverser = new BlockTraverser($visitor);
+ *     foreach ($query->posts as $post) {
+ *         $traverser->traverse($post->post_content);
+ *     }
  *     $visitor->prime();
  */
 class AttachmentIdVisitor extends AbstractBlockVisitor
@@ -40,7 +44,7 @@ class AttachmentIdVisitor extends AbstractBlockVisitor
     private array $ids = [];
 
     /**
-     * @param array<string, list<string>> $attributes Block name to attribute names, merged with the core map.
+     * @param array<string, list<string>> $attributes Block name to attribute names. Replaces the core map: add `...self::CORE_ATTRIBUTES` to keep it.
      */
     public function __construct(
         private readonly array $attributes = self::CORE_ATTRIBUTES
@@ -70,7 +74,7 @@ class AttachmentIdVisitor extends AbstractBlockVisitor
     }
 
     /**
-     * Loads every collected attachment and its meta into the object cache in one query.
+     * Loads every collected attachment and its meta into the object cache, one query each.
      */
     public function prime(): void
     {

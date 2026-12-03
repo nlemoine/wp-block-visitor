@@ -202,18 +202,22 @@ The `toArray()` of a root node is a block named `@root`; the `parse_blocks()` eq
 
 ## Examples
 
-### Prime the attachment cache in one query
+### Prime the attachment cache for a list of posts
 
-WordPress resolves each media block on render with its own `get_post()` call, one query per image, cover or video. Collecting the IDs first turns them into a single query. The visitor is not shipped with the package: copy [`examples/AttachmentIdVisitor.php`](examples/AttachmentIdVisitor.php) into your project under your own namespace.
+WordPress already primes the attachments of one post, but late and partially: `wp_filter_content_tags()` runs on `the_content` after `do_blocks()` and only sees `<img>` tags carrying a `wp-image-{ID}` class. Render callbacks that read the attachment before that, such as `core/video` or `core/image` with the lightbox enabled, still query it one by one, and nothing primes across posts. Collecting the IDs of a whole list of posts before the loop loads every attachment and its meta in two queries. The visitor is not shipped with the package: copy [`examples/AttachmentIdVisitor.php`](examples/AttachmentIdVisitor.php) into your project under your own namespace.
 
 ```php
-
 $visitor = new AttachmentIdVisitor();
-(new BlockTraverser($visitor))->traverse($post->post_content);
+$traverser = new BlockTraverser($visitor);
+foreach ($query->posts as $post) {
+    $traverser->traverse($post->post_content);
+}
 $visitor->prime(); // _prime_post_caches() on every collected ID
 ```
 
-The visitor knows the core media blocks and accepts a map of extra block names to ID attributes for custom blocks.
+For a single post, prime from `the_content` at priority 8 or lower so it runs before `do_blocks()` (priority 9). Later than that, the render callbacks have already queried their attachments.
+
+The visitor knows the core media blocks and accepts a map of block names to ID attributes for custom blocks. The map replaces the core one, so spread `AttachmentIdVisitor::CORE_ATTRIBUTES` into it to keep both.
 
 ### Runnable demos
 
