@@ -63,7 +63,7 @@ final class BlockNode implements Stringable
      * recursion that outgrows its stack with a crash no caller can catch. A document nested
      * deeper than this is therefore refused when it is built, far below the depth where the
      * crash starts and far above what an editor writes. A tree assembled node by node is not
-     * checked.
+     * checked when it is assembled; a traversal stops at the same depth.
      */
     public const int MAX_DEPTH = 1000;
 

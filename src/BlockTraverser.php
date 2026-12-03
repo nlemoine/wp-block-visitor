@@ -51,7 +51,7 @@ final readonly class BlockTraverser
 
         foreach ($this->visitors as $visitor) {
             $visitor->beforeTraverse($root);
-            $this->traverseChildren($root, $visitor);
+            $this->traverseChildren($root, $visitor, 1);
             $visitor->afterTraverse($root);
         }
 
@@ -63,16 +63,38 @@ final readonly class BlockTraverser
      * it, or the list of any other ancestor, fails at its own call instead of shifting the
      * indexes of the pass. What `leave()` returned is applied once the lock is released.
      *
+     * A pass recurses once per level, and PHP ends a recursion that outgrows its stack with an
+     * error no visitor is expected to catch, leaving a tree too deep to serialize. The pass
+     * therefore stops at the depth `BlockNode` accepts from a parsed document. Only a tree
+     * assembled by hand gets there, or a visitor nesting without end: `enter()` returning a new
+     * node that holds a copy of the current one is entered again inside it.
+     *
+     * @param int $depth Depth of the children below the node the pass started from.
      * @return bool Whether the visitor asked to stop.
+     *
+     * @throws LogicException When the children are nested deeper than `BlockNode::MAX_DEPTH`.
      */
-    private function traverseChildren(BlockNode $parent, BlockVisitorInterface $visitor): bool
+    private function traverseChildren(BlockNode $parent, BlockVisitorInterface $visitor, int $depth): bool
     {
+        if ($parent->getInnerBlocks() === []) {
+            return false;
+        }
+
+        if ($depth > BlockNode::MAX_DEPTH) {
+            // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+            throw new LogicException(\sprintf(
+                'Cannot visit blocks nested more than %d levels deep. A visitor that returns from enter() a new node holding a copy of the current one nests without end.',
+                BlockNode::MAX_DEPTH,
+            ));
+            // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+        }
+
         /** @var array<int, list<BlockNode>> $replacements */
         $replacements = [];
 
         $parent->lockChildren();
         try {
-            $stopped = $this->visitChildren($parent, $visitor, $replacements);
+            $stopped = $this->visitChildren($parent, $visitor, $replacements, $depth);
         } finally {
             $parent->unlockChildren();
         }
@@ -86,7 +108,7 @@ final readonly class BlockTraverser
      * @param array<int, list<BlockNode>> $replacements Filled with what `leave()` returned, by index.
      * @return bool Whether the visitor asked to stop.
      */
-    private function visitChildren(BlockNode $parent, BlockVisitorInterface $visitor, array &$replacements): bool
+    private function visitChildren(BlockNode $parent, BlockVisitorInterface $visitor, array &$replacements, int $depth): bool
     {
         foreach ($parent->getInnerBlocks() as $index => $child) {
             $result = $visitor->enter($child);
@@ -106,7 +128,7 @@ final readonly class BlockTraverser
                 $child = $result;
             }
 
-            if ($result !== Traversal::SkipChildren && $this->traverseChildren($child, $visitor)) {
+            if ($result !== Traversal::SkipChildren && $this->traverseChildren($child, $visitor, $depth + 1)) {
                 return true;
             }
 

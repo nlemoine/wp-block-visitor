@@ -1824,6 +1824,59 @@ HTML
     }
 
     // ------------------------------------------------------------------
+    //  Depth
+    // ------------------------------------------------------------------
+
+    public function testADocumentAsDeepAsTheLimitIsVisitedToTheBottom(): void
+    {
+        $markup = \str_repeat('<!-- wp:group -->', BlockNode::MAX_DEPTH) . 'x' . \str_repeat('<!-- /wp:group -->', BlockNode::MAX_DEPTH);
+        $visitor = $this->logger();
+
+        $root = (new BlockTraverser($visitor))->traverse($markup);
+
+        $this->assertCount(BlockNode::MAX_DEPTH, \array_keys($visitor->log, 'enter core/group', true));
+        $this->assertCount(BlockNode::MAX_DEPTH, \array_keys($visitor->log, 'leave core/group', true));
+        $this->assertSame($markup, (string) $root);
+    }
+
+    public function testAVisitorNestingWithoutEndIsStoppedAtTheLimit(): void
+    {
+        $root = BlockNode::createRoot(self::HEADING);
+        $visitor = $this->logger(enter: static fn (BlockNode $block): BlockNode => new BlockNode('core/group', [], [clone $block]));
+
+        try {
+            (new BlockTraverser($visitor))->traverse($root);
+            $this->fail('The traversal went past the limit.');
+        } catch (LogicException $exception) {
+            $this->assertStringContainsString('Cannot visit blocks nested more than 1000 levels deep', $exception->getMessage());
+        }
+
+        $this->assertCount(BlockNode::MAX_DEPTH, \array_keys($visitor->log, 'enter core/heading', true));
+
+        // Every lock is released, and the tree is still shallow enough to be written.
+        $root->appendInnerBlock(new BlockNode('core/late'));
+
+        $this->assertStringEndsWith('<!-- wp:late /-->', (string) $root);
+    }
+
+    public function testATreeAssembledDeeperThanTheLimitIsNotVisitedPastIt(): void
+    {
+        $root = new BlockNode('core/group');
+        $bottom = $root;
+        for ($level = 0; $level <= BlockNode::MAX_DEPTH; $level++) {
+            $child = new BlockNode('core/group');
+            $bottom->appendInnerBlock($child);
+            $bottom = $child;
+        }
+        $visitor = $this->logger();
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('Cannot visit blocks nested more than 1000 levels deep');
+
+        (new BlockTraverser($visitor))->traverse($root);
+    }
+
+    // ------------------------------------------------------------------
     //  Helpers
     // ------------------------------------------------------------------
 
