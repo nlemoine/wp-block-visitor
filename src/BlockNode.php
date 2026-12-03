@@ -913,11 +913,19 @@ final class BlockNode implements Stringable
      *
      * @param array<array-key, mixed> $data
      *
-     * @throws InvalidArgumentException When the payload is not one `__serialize()` wrote.
-     * @throws LogicException When the same node is listed twice.
+     * @throws InvalidArgumentException When the payload is not one `__serialize()` wrote, which
+     *                                  includes a node referenced from two lists or from its
+     *                                  own subtree.
+     * @throws LogicException When the same node is listed twice in one list.
      */
     public function __unserialize(array $data): void
     {
+        // PHP restores the children before their parent, none of them with one. A node that has
+        // one already was referenced from its own subtree, which restored it first: a cycle.
+        if ($this->parent instanceof self) {
+            throw new InvalidArgumentException('Cannot unserialize a block node: the payload lists it inside its own subtree.');
+        }
+
         $blockName = $data['blockName'] ?? null;
         $attrs = $data['attrs'] ?? [];
         $innerBlocks = $data['innerBlocks'] ?? [];
@@ -937,6 +945,10 @@ final class BlockNode implements Stringable
         foreach ($innerBlocks as $child) {
             if (!$child instanceof self || $child->blockName === self::ROOT_BLOCK_NAME) {
                 throw new InvalidArgumentException('Cannot unserialize a block node: its inner blocks must be block nodes, none of them a root.');
+            }
+            // A reference in the payload: the same node under two parents, or under itself.
+            if ($child === $this || $child->parent instanceof self) {
+                throw new InvalidArgumentException('Cannot unserialize a block node: the payload lists the same node in two places.');
             }
             $children[] = $child;
         }

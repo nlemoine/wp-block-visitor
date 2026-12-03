@@ -2517,6 +2517,58 @@ final class BlockNodeTest extends TestCase
     }
 
     /**
+     * @param Closure(): BlockNode $tampered
+     */
+    #[DataProvider('referencingPayloadProvider')]
+    public function testUnserializeRejectsAPayloadThatListsANodeInTwoPlaces(Closure $tampered, string $message): void
+    {
+        $payload = \serialize($tampered());
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage($message);
+
+        \unserialize($payload);
+    }
+
+    /**
+     * Trees no mutator builds, written into the nodes the way a forged payload would describe them.
+     *
+     * @return \Iterator<string, array{Closure(): BlockNode, string}>
+     */
+    public static function referencingPayloadProvider(): \Iterator
+    {
+        $list = static function (BlockNode $parent, BlockNode ...$children): void {
+            (new \ReflectionProperty(BlockNode::class, 'innerBlocks'))->setValue($parent, $children);
+            (new \ReflectionProperty(BlockNode::class, 'innerContent'))->setValue($parent, \array_fill(0, \count($children), null));
+        };
+
+        yield 'node under two parents' => [static function () use ($list): BlockNode {
+            $shared = new BlockNode('core/paragraph', [], [], ['<p>x</p>']);
+            $first = new BlockNode('core/group', [], [$shared]);
+            $second = new BlockNode('core/group');
+            $list($second, $shared);
+
+            $top = new BlockNode('core/group');
+            $list($top, $first, $second);
+
+            return $top;
+        }, 'lists the same node in two places',];
+        yield 'node under itself' => [static function () use ($list): BlockNode {
+            $node = new BlockNode('core/group');
+            $list($node, $node);
+
+            return $node;
+        }, 'lists the same node in two places',];
+        yield 'node under its grandchild' => [static function () use ($list): BlockNode {
+            $grandchild = new BlockNode('core/column');
+            $top = new BlockNode('core/group', [], [new BlockNode('core/columns', [], [$grandchild])]);
+            $list($grandchild, $top);
+
+            return $top;
+        }, 'lists it inside its own subtree',];
+    }
+
+    /**
      * @param array<string, mixed> $payload
      */
     #[DataProvider('invalidPayloadProvider')]
