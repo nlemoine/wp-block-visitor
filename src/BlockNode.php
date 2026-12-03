@@ -22,6 +22,8 @@ use Stringable;
  *   very node are mutated, so the HTML of an untouched node is written back unchanged;
  *   its delimiter is re-encoded the way `serialize_block()` encodes it.
  * - Every inserted child gets this node as parent; every removed child is detached.
+ * - A freeform node, which has no name and so no delimiters, has no children.
+ * - A name is stored the way the parser reads it back: `paragraph` is `core/paragraph`.
  *
  * `innerHTML` is not stored: like the WordPress parser, it is the concatenation of the HTML
  * chunks of `innerContent`, so it never goes stale. A visitor exception leaves the tree in an
@@ -53,6 +55,19 @@ final class BlockNode implements Stringable
     private const string BLOCK_NAME_PATTERN = '#^[a-z][a-z0-9_-]*(/[a-z][a-z0-9_-]*)?\z#';
 
     /**
+     * How deep the parsed arrays given to a node can nest blocks.
+     *
+     * Building, copying, visiting and serializing a tree recurse once per level, and PHP ends a
+     * recursion that outgrows its stack with a crash no caller can catch. A document nested
+     * deeper than this is therefore refused when it is built, far below the depth where the
+     * crash starts and far above what an editor writes. A tree assembled node by node is not
+     * checked.
+     */
+    public const int MAX_DEPTH = 1000;
+
+    private ?string $blockName = null;
+
+    /**
      * @var list<BlockNode>
      */
     private array $innerBlocks = [];
@@ -60,7 +75,7 @@ final class BlockNode implements Stringable
     /**
      * @var list<string|null>
      */
-    private array $innerContent;
+    private array $innerContent = [];
 
     private ?BlockNode $parent = null;
 
@@ -72,52 +87,53 @@ final class BlockNode implements Stringable
     private int $childrenLocks = 0;
 
     /**
-     * A child that already has a parent is moved here, as with the child mutators.
+     * A child that already has a parent is moved here, as with the child mutators. Everything is
+     * checked before any such child is moved, so a refusal leaves it where it was.
      *
+     * @param string|null $blockName Null for a freeform node. A name without a namespace is
+     *                               stored as the parser reads it back, in `core`.
      * @param array<string, mixed> $attrs
      * @param list<array<string, mixed>|BlockNode> $innerBlocks
      * @param list<string|null> $innerContent
      *
-     * @throws InvalidArgumentException When the name would not survive serialization.
-     * @throws LogicException When the same node is listed twice.
+     * @throws InvalidArgumentException When the name would not survive serialization, when a
+     *                                  parsed array does not have the `parse_blocks()` shape or
+     *                                  nests blocks deeper than `MAX_DEPTH`.
+     * @throws LogicException When the same node is listed twice, when a child is a root or cannot
+     *                        leave its parent, or when a freeform node is given children.
      */
     public function __construct(
-        private ?string $blockName = null,
+        ?string $blockName = null,
         private array $attrs = [],
         array $innerBlocks = [],
         array $innerContent = [],
     ) {
 
-        $this->assertBlockName($blockName);
-        $this->assertChunks($innerContent);
-
-        $this->innerContent = \array_is_list($innerContent) ? $innerContent : \array_values($innerContent);
-
-        // Only nodes passed as such can be listed twice or belong to another parent; the ones
-        // built here from arrays are new, which is every node of a parsed document.
-        $given = [];
-        foreach ($innerBlocks as $block) {
-            if ($block instanceof self) {
-                $this->innerBlocks[] = $block;
-                $given[] = $block;
-                continue;
-            }
-
-            $node = self::create($block);
-            $this->assertNotRoot($node->blockName);
-            $node->parent = $this;
-            $this->innerBlocks[] = $node;
+        $this->blockName = $this->blockNameFrom($blockName);
+        if ($innerBlocks === [] && $innerContent === []) {
+            return;
         }
 
-        if ($given !== []) {
-            $this->assertDistinct($given);
+        $this->assertChunks($innerContent);
+        $this->innerContent = \array_is_list($innerContent) ? $innerContent : \array_values($innerContent);
 
-            // A node under construction cannot be anyone's descendant yet, so this only checks
-            // the lock on each node's current parent, for all of them before any is taken.
-            foreach ($given as $node) {
-                $this->assertAdoptable($node);
+        if ($innerBlocks !== []) {
+            $this->assertNamed();
+
+            // Only nodes passed as such can be listed twice or belong to another parent; the ones
+            // built here from arrays are new, which is every node of a parsed document. Looking
+            // for them is one walk for the whole document: the nodes below are built without
+            // coming back here.
+            $given = self::givenNodes($innerBlocks);
+            if ($given !== []) {
+                $this->assertParsedBlocks($innerBlocks);
+                $this->assertDistinct($given);
+                foreach ($given as $node) {
+                    $this->assertAdoptable($node);
+                }
             }
-            $this->adoptAll($given);
+
+            $this->innerBlocks = $this->buildChildren($innerBlocks, 1);
         }
 
         $this->innerContent = Placeholders::reconcile($this->innerContent, \count($this->innerBlocks), $this->isRoot());
@@ -128,9 +144,13 @@ final class BlockNode implements Stringable
      * hand-written array with just `innerHTML` keeps its markup.
      *
      * @param array<string, mixed> $parsedBlock A `parse_blocks()` array, see the `ParsedBlock` shape.
+     *
+     * @throws InvalidArgumentException|LogicException For the same reasons as the constructor.
      */
     public static function create(array $parsedBlock): self
     {
+        self::assertShape($parsedBlock);
+
         /** @var ParsedBlock $parsedBlock */
         $html = $parsedBlock['innerHTML'] ?? '';
 
@@ -196,6 +216,10 @@ final class BlockNode implements Stringable
      * @param array<string, mixed> $attrs
      * @param string $before HTML emitted before the wrapped block, e.g. `<div class="wp-block-group">`.
      * @param string $after HTML emitted after the wrapped block, e.g. `</div>`.
+     *
+     * @throws InvalidArgumentException When the name is invalid.
+     * @throws LogicException When the child is a root, or when its parent cannot take the wrapper
+     *                        in its place.
      */
     public static function wrap(
         BlockNode $child,
@@ -221,15 +245,29 @@ final class BlockNode implements Stringable
         $wrapper->innerBlocks = [$child];
         $wrapper->innerContent = $innerContent;
 
-        // Under a lock, the child keeps its parent and stays listed there until the traverser
-        // swaps the wrapper in: until then, every check still sees it where it is.
         $parent = $child->parent;
-        $index = $parent instanceof self ? $parent->indexOf($child) : null;
-        if (!$parent instanceof self || $index === null) {
+        if (!$parent instanceof self) {
             $child->parent = $wrapper;
-        } elseif ($parent->childrenLocks === 0) {
-            $parent->replaceInnerBlockAt($index, $wrapper);
+
+            return $wrapper;
         }
+
+        // Under a lock, the child keeps its parent and stays listed there until the traverser
+        // swaps the wrapper in: until then, every check still sees it where it is. Tested before
+        // looking the child up, which is a scan of the list and would make wrapping every child
+        // of a wide parent from leave() quadratic.
+        if ($parent->childrenLocks > 0) {
+            return $wrapper;
+        }
+
+        $index = $parent->indexOf($child);
+        if ($index === null) {
+            $child->parent = $wrapper;
+
+            return $wrapper;
+        }
+
+        $parent->replaceInnerBlockAt($index, $wrapper);
 
         return $wrapper;
     }
@@ -240,6 +278,8 @@ final class BlockNode implements Stringable
     }
 
     /**
+     * A name without a namespace is stored as the parser reads it back, in `core`.
+     *
      * @throws InvalidArgumentException When the name is invalid or is the root name.
      */
     public function setBlockName(string $newBlockName): self
@@ -253,9 +293,7 @@ final class BlockNode implements Stringable
             // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
         }
 
-        $this->assertBlockName($newBlockName);
-
-        $this->blockName = $newBlockName;
+        $this->blockName = $this->blockNameFrom($newBlockName);
 
         return $this;
     }
@@ -327,7 +365,7 @@ final class BlockNode implements Stringable
             // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
             throw new LogicException(\sprintf(
                 'Cannot unlock the children of "%s": they are not locked.',
-                $this->getBlockName() ?? '(freeform)',
+                $this->label(),
             ));
             // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
         }
@@ -340,7 +378,14 @@ final class BlockNode implements Stringable
      *
      * Zero nodes removes the child and its placeholder, one node swaps it in place,
      * several nodes expand it into siblings joined by the separator of the list. A replacement
-     * that is already another child of this node is moved, not duplicated.
+     * that is already another child of this node is moved, not duplicated. The replaced child
+     * can be among the replacements, as itself or inside a wrapper built from a hook, but only
+     * once.
+     *
+     * @throws OutOfRangeException When there is no child at the index.
+     * @throws LogicException When a visitor is visiting the children, when a replacement is
+     *                        listed twice, is a root, would close a cycle or cannot leave its
+     *                        parent, or when the replaced child would end up listed twice.
      */
     public function replaceInnerBlockAt(int $index, BlockNode ...$replacements): self
     {
@@ -353,9 +398,11 @@ final class BlockNode implements Stringable
         $replacements = \array_values($replacements);
         $old = $this->innerBlocks[$index];
         $this->assertDistinct($replacements);
+        $holders = 0;
         foreach ($replacements as $node) {
-            $this->assertAdoptable($node, $old);
+            $holders += $this->assertAdoptable($node, $old) + ($node === $old ? 1 : 0);
         }
+        $this->assertHeldOnce($old, $holders);
 
         $separator = Placeholders::separator($this->innerContent, $this->isRoot());
         $index = $this->removeOwnChildren($replacements, $index, $old);
@@ -381,7 +428,11 @@ final class BlockNode implements Stringable
      *
      * @param array<int, list<BlockNode>> $replacements Replacement nodes, keyed by the index of the child they replace.
      *
-     * @throws LogicException When a replacement is another child of this node, or appears twice.
+     * @throws OutOfRangeException When there is no child at one of the indexes.
+     * @throws LogicException When a visitor is visiting the children, when a replacement is
+     *                        another child of this node, appears twice, is a root, would close a
+     *                        cycle or cannot leave its parent, or when a replaced child would end
+     *                        up listed twice.
      */
     public function applyReplacements(array $replacements): self
     {
@@ -417,7 +468,18 @@ final class BlockNode implements Stringable
     /**
      * Inserts nodes before the child at the given index, or at the end when the index equals the count.
      *
-     * A node that is already a child of this node is moved, not duplicated.
+     * A node that is already a child of this node is moved, not duplicated. Nodes that hold
+     * every child of this node are its new list whatever the index, as with `setInnerBlocks()`.
+     *
+     * A node without children takes its first ones before its last closing tag, or inside the
+     * last empty `div` when it has one. That is where the blocks of a container go, and inside
+     * the element, which is wrong for one that only holds text: `<p>Intro</p>` gets them before
+     * `</p>`. Set the content with a placeholder where they belong in that case.
+     *
+     * @throws OutOfRangeException When the index is below zero or above the number of children.
+     * @throws LogicException When a visitor is visiting the children, when this node is freeform,
+     *                        or when a node is listed twice, is a root, would close a cycle or
+     *                        cannot leave its parent.
      */
     public function insertInnerBlockAt(int $index, BlockNode ...$nodes): self
     {
@@ -427,23 +489,33 @@ final class BlockNode implements Stringable
         }
 
         $this->assertUnlocked();
+        $this->assertNamed();
         $count = \count($this->innerBlocks);
         if ($index < 0 || $index > $count) {
             throw new OutOfRangeException(\sprintf('Cannot insert at index %d, valid indexes are 0 to %d.', $index, $count)); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
         }
 
         $this->assertDistinct($nodes);
+        $own = 0;
         foreach ($nodes as $node) {
             $this->assertAdoptable($node);
+            if ($node->parent === $this) {
+                $own++;
+            }
         }
 
-        // Read before the own children are taken out: a list emptied by the move is not an empty
-        // container, and the separator is the one its siblings used.
-        $wasEmpty = $this->innerBlocks === [];
+        // Taking every child out to put it back would leave an empty list on the way, and the
+        // children would come back where an empty node takes its first ones rather than where
+        // they were.
+        if ($count > 0 && $own === $count) {
+            return $this->setInnerBlocks($nodes);
+        }
+
+        // Read before the own children are taken out: the separator is the one its siblings used.
         $separator = Placeholders::separator($this->innerContent, $this->isRoot());
 
         $index = $this->removeOwnChildren($nodes, $index);
-        if ($wasEmpty) {
+        if ($count === 0) {
             $this->splitEmptyContainer();
         }
 
@@ -455,11 +527,18 @@ final class BlockNode implements Stringable
         return $this;
     }
 
+    /**
+     * @throws OutOfRangeException When there is no child at the index.
+     * @throws LogicException When a visitor is visiting the children.
+     */
     public function removeInnerBlockAt(int $index): self
     {
         return $this->replaceInnerBlockAt($index);
     }
 
+    /**
+     * @throws LogicException For the same reasons as `insertInnerBlockAt()`.
+     */
     public function appendInnerBlock(BlockNode $block): self
     {
         return $this->insertInnerBlockAt(\count($this->innerBlocks), $block);
@@ -467,6 +546,9 @@ final class BlockNode implements Stringable
 
     /**
      * @param list<array<string, mixed>|BlockNode> $blocks
+     *
+     * @throws InvalidArgumentException When a parsed array is one the constructor rejects.
+     * @throws LogicException For the same reasons as `insertInnerBlockAt()`.
      */
     public function appendInnerBlocks(array $blocks): self
     {
@@ -476,6 +558,9 @@ final class BlockNode implements Stringable
         return $this->insertInnerBlockAt(\count($this->innerBlocks), ...$nodes);
     }
 
+    /**
+     * @throws LogicException For the same reasons as `insertInnerBlockAt()`.
+     */
     public function prependInnerBlock(BlockNode $block): self
     {
         return $this->insertInnerBlockAt(0, $block);
@@ -483,6 +568,9 @@ final class BlockNode implements Stringable
 
     /**
      * @param list<array<string, mixed>|BlockNode> $blocks
+     *
+     * @throws InvalidArgumentException When a parsed array is one the constructor rejects.
+     * @throws LogicException For the same reasons as `insertInnerBlockAt()`.
      */
     public function prependInnerBlocks(array $blocks): self
     {
@@ -497,6 +585,11 @@ final class BlockNode implements Stringable
      * kept and everything in between is replaced by one placeholder per new child.
      *
      * @param list<array<string, mixed>|BlockNode> $innerBlocks
+     *
+     * @throws InvalidArgumentException When a parsed array is one the constructor rejects.
+     * @throws LogicException When a visitor is visiting the children, when this node is freeform
+     *                        and the list is not empty, or when a node is listed twice, is a
+     *                        root, would close a cycle or cannot leave its parent.
      */
     public function setInnerBlocks(array $innerBlocks): self
     {
@@ -561,6 +654,8 @@ final class BlockNode implements Stringable
      * A list may contain `null` placeholders; missing ones are appended, surplus ones dropped.
      *
      * @param string|list<string|null> $content
+     *
+     * @throws InvalidArgumentException When a chunk is neither a string nor a `null` placeholder.
      */
     public function setInnerContent(string|array $content): self
     {
@@ -576,7 +671,10 @@ final class BlockNode implements Stringable
 
     /**
      * Wraps the content with the given opening HTML; closing tags are generated for the
-     * elements it leaves open.
+     * elements it leaves open, as one chunk.
+     *
+     * Markup without any opening tag, such as plain text or a lone closing tag, is not a
+     * wrapper: the content is left as it is.
      */
     public function wrapInnerContent(string $html): self
     {
@@ -585,10 +683,27 @@ final class BlockNode implements Stringable
             return $this;
         }
 
-        \array_unshift($this->innerContent, $html);
-
+        $closing = '';
         foreach (\array_reverse($open) as $tagName) {
-            $this->innerContent[] = \sprintf('</%s>', $tagName);
+            $closing .= \sprintf('</%s>', $tagName);
+        }
+
+        // A node without children takes its first ones before its last chunk when it has
+        // several. Wrapping must not move that point, so the new markup joins the chunks at both
+        // ends instead of adding one on each side.
+        $last = \count($this->innerContent) - 1;
+        if ($this->innerBlocks === [] && $last >= 1) {
+            $content = $this->innerContent;
+            $content[0] = $html . $content[0];
+            $content[$last] .= $closing;
+            $this->innerContent = \array_values($content);
+
+            return $this;
+        }
+
+        \array_unshift($this->innerContent, $html);
+        if ($closing !== '') {
+            $this->innerContent[] = $closing;
         }
 
         return $this;
@@ -742,10 +857,14 @@ final class BlockNode implements Stringable
     }
 
     /**
-     * The lock is left out: a tree serialized from inside a hook comes back outside of any
+     * Like a copy, a serialized node is a subtree of its own: the parent is left out, so
+     * serializing one block does not take the whole document along, and the node comes back
+     * without a parent until it is inserted somewhere.
+     *
+     * The lock is left out too: a tree serialized from inside a hook comes back outside of any
      * traversal, so the lock a visitor held on it must not come back with it.
      *
-     * @return array{blockName: string|null, attrs: array<string, mixed>, innerBlocks: list<BlockNode>, innerContent: list<string|null>, parent: BlockNode|null}
+     * @return array{blockName: string|null, attrs: array<string, mixed>, innerBlocks: list<BlockNode>, innerContent: list<string|null>}
      */
     public function __serialize(): array
     {
@@ -754,21 +873,62 @@ final class BlockNode implements Stringable
             'attrs' => $this->attrs,
             'innerBlocks' => $this->innerBlocks,
             'innerContent' => $this->innerContent,
-            'parent' => $this->parent,
         ];
     }
 
     /**
-     * @param array{blockName: string|null, attrs: array<string, mixed>, innerBlocks: list<BlockNode>, innerContent: list<string|null>, parent: BlockNode|null} $data
+     * Checks the payload like the constructor checks its arguments, since `unserialize()` builds
+     * the node without going through it.
+     *
+     * @param array<array-key, mixed> $data
+     *
+     * @throws InvalidArgumentException When the payload is not one `__serialize()` wrote.
+     * @throws LogicException When the same node is listed twice.
      */
     public function __unserialize(array $data): void
     {
-        $this->blockName = $data['blockName'];
-        $this->attrs = $data['attrs'];
-        $this->innerBlocks = $data['innerBlocks'];
-        $this->innerContent = $data['innerContent'];
-        $this->parent = $data['parent'];
+        $blockName = $data['blockName'] ?? null;
+        $attrs = $data['attrs'] ?? [];
+        $innerBlocks = $data['innerBlocks'] ?? [];
+        $innerContent = $data['innerContent'] ?? [];
+
+        if (
+            ($blockName !== null && !\is_string($blockName))
+            || !\is_array($attrs)
+            || !\is_array($innerBlocks)
+            || !\is_array($innerContent)
+            || ($blockName === null && $innerBlocks !== [])
+        ) {
+            throw new InvalidArgumentException('Cannot unserialize a block node: the payload does not describe one.');
+        }
+
+        $children = [];
+        foreach ($innerBlocks as $child) {
+            if (!$child instanceof self || $child->blockName === self::ROOT_BLOCK_NAME) {
+                throw new InvalidArgumentException('Cannot unserialize a block node: its inner blocks must be block nodes, none of them a root.');
+            }
+            $children[] = $child;
+        }
+
+        $this->blockName = $this->blockNameFrom($blockName);
+        $this->assertDistinct($children);
+        $this->assertChunks($innerContent);
+        $innerContent = \array_values($innerContent);
+        if (\count(\array_keys($innerContent, null, true)) !== \count($children)) {
+            throw new InvalidArgumentException('Cannot unserialize a block node: its content does not hold one placeholder per inner block.');
+        }
+
+        /** @var array<string, mixed> $attrs */
+        $this->attrs = $attrs;
+        $this->innerBlocks = $children;
+        /** @var list<string|null> $innerContent */
+        $this->innerContent = $innerContent;
         $this->childrenLocks = 0;
+
+        // The children are unserialized first, without a parent since none is written.
+        foreach ($children as $child) {
+            $child->parent = $this;
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -791,6 +951,8 @@ final class BlockNode implements Stringable
 
     /**
      * Serializes like `serialize_block()`, straight from the nodes.
+     *
+     * @throws RuntimeException When the attributes of a block hold a value JSON cannot encode.
      */
     public function __toString(): string
     {
@@ -875,6 +1037,7 @@ final class BlockNode implements Stringable
         }
 
         $this->assertUnlocked();
+        $this->assertNamed();
         $this->assertParsedBlocks($blocks);
         $given = self::givenNodes($blocks);
         $this->assertDistinct($given);
@@ -882,54 +1045,124 @@ final class BlockNode implements Stringable
             $this->assertAdoptable($node);
         }
 
-        return \array_values(\array_map(
-            static fn (array|BlockNode $block): BlockNode => $block instanceof BlockNode ? $block : self::create($block),
-            $blocks
-        ));
+        $nodes = [];
+        foreach ($blocks as $block) {
+            $nodes[] = $block instanceof self ? $block : self::create($block);
+        }
+
+        return $nodes;
+    }
+
+    /**
+     * Builds the children of this node from a list mixing parsed arrays and nodes.
+     *
+     * The nodes of the arrays are filled here rather than by the constructor, which would look
+     * for nodes passed as such at every level. The caller has checked those already, at any
+     * depth, so adopting them cannot be refused halfway.
+     *
+     * @param array<mixed> $blocks
+     * @param int $depth Depth of the children below the node the arrays were given to.
+     * @return list<BlockNode>
+     *
+     * @throws InvalidArgumentException|LogicException
+     */
+    private function buildChildren(array $blocks, int $depth): array
+    {
+        self::assertDepth($depth);
+
+        $children = [];
+        $given = [];
+        foreach ($blocks as $block) {
+            if ($block instanceof self) {
+                $children[] = $block;
+                $given[] = $block;
+                continue;
+            }
+
+            self::assertShape($block);
+            /** @var ParsedBlock $block */
+            $node = new self($block['blockName'] ?? null, $block['attrs'] ?? []);
+            $this->assertNotRoot($node->blockName);
+
+            $html = $block['innerHTML'] ?? '';
+            $content = $block['innerContent'] ?? ($html === '' ? [] : [$html]);
+            $node->assertChunks($content);
+            $node->innerContent = \array_is_list($content) ? $content : \array_values($content);
+
+            $innerBlocks = $block['innerBlocks'] ?? [];
+            if ($innerBlocks !== []) {
+                $node->assertNamed();
+                $node->innerBlocks = $node->buildChildren($innerBlocks, $depth + 1);
+            }
+
+            $node->innerContent = Placeholders::reconcile($node->innerContent, \count($node->innerBlocks), false);
+            $node->parent = $this;
+            $children[] = $node;
+        }
+
+        if ($given !== []) {
+            $this->adoptAll($given);
+        }
+
+        return $children;
     }
 
     /**
      * Checks what the constructor would reject in the parsed arrays of a list, at any depth,
      * before any node is built from them.
      *
-     * @param array<int|string, mixed> $blocks
+     * @param array<mixed> $blocks
      *
      * @throws InvalidArgumentException|LogicException
      */
-    private function assertParsedBlocks(array $blocks): void
+    private function assertParsedBlocks(array $blocks, int $depth = 1): void
     {
+        self::assertDepth($depth);
+
         foreach ($blocks as $block) {
-            if (!\is_array($block)) {
+            if ($block instanceof self) {
                 continue;
             }
 
+            self::assertShape($block);
+            /** @var ParsedBlock $block */
             $blockName = $block['blockName'] ?? null;
-            $blockName = \is_string($blockName) ? $blockName : null;
             $this->assertNotRoot($blockName);
-            $this->assertBlockName($blockName);
-            if (isset($block['innerContent']) && \is_array($block['innerContent'])) {
-                $this->assertChunks($block['innerContent']);
+            $this->blockNameFrom($blockName);
+            $this->assertChunks($block['innerContent'] ?? []);
+
+            $innerBlocks = $block['innerBlocks'] ?? [];
+            if ($innerBlocks === []) {
+                continue;
             }
-            if (isset($block['innerBlocks']) && \is_array($block['innerBlocks'])) {
-                $this->assertParsedBlocks($block['innerBlocks']);
+
+            if ($blockName === null) {
+                throw $this->freeformParent();
             }
+            $this->assertParsedBlocks($innerBlocks, $depth + 1);
         }
     }
 
     /**
      * The nodes passed as such in a list of parsed arrays and nodes, at any depth.
      *
-     * @param array<int|string, mixed> $blocks
+     * @param array<mixed> $blocks
      * @return list<BlockNode>
      */
-    private static function givenNodes(array $blocks): array
+    private static function givenNodes(array $blocks, int $depth = 1): array
     {
+        self::assertDepth($depth);
+
         $given = [];
         foreach ($blocks as $block) {
             if ($block instanceof self) {
                 $given[] = $block;
-            } elseif (\is_array($block) && isset($block['innerBlocks']) && \is_array($block['innerBlocks'])) {
-                \array_push($given, ...self::givenNodes($block['innerBlocks']));
+                continue;
+            }
+
+            $innerBlocks = \is_array($block) ? ($block['innerBlocks'] ?? []) : [];
+            if (\is_array($innerBlocks) && $innerBlocks !== []) {
+                \array_push($given, ...self::givenNodes($innerBlocks, $depth + 1));
             }
         }
 
@@ -937,12 +1170,76 @@ final class BlockNode implements Stringable
     }
 
     /**
+     * Checks that a block has the types `parse_blocks()` gives its keys, so that a wrong one is
+     * reported as such rather than as a type error from deep inside the build.
+     *
+     * @phpstan-assert array<string, mixed> $block
+     *
+     * @throws InvalidArgumentException
+     */
+    private static function assertShape(mixed $block): void
+    {
+        // Every block of a parsed document passes here, so the valid case is one condition.
+        if (
+            \is_array($block)
+            && \is_string($block['blockName'] ?? '')
+            && \is_array($block['attrs'] ?? [])
+            && \is_array($block['innerBlocks'] ?? [])
+            && \is_array($block['innerContent'] ?? [])
+            && \is_string($block['innerHTML'] ?? '')
+        ) {
+            return;
+        }
+
+        if (!\is_array($block)) {
+            throw new InvalidArgumentException(\sprintf('A block must be a BlockNode or a parse_blocks() array, %s given.', \get_debug_type($block))); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
+        }
+
+        $expected = [
+            'blockName' => 'a string or null',
+            'attrs' => 'an array',
+            'innerBlocks' => 'an array',
+            'innerContent' => 'an array',
+            'innerHTML' => 'a string',
+        ];
+        foreach ($expected as $key => $type) {
+            $value = $block[$key] ?? null;
+            if ($value === null || ($type === 'an array' ? \is_array($value) : \is_string($value))) {
+                continue;
+            }
+
+            // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+            throw new InvalidArgumentException(\sprintf(
+                'Invalid parsed block: "%s" must be %s, %s given.',
+                $key,
+                $type,
+                \get_debug_type($value),
+            ));
+            // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+        }
+    }
+
+    /**
+     * @throws InvalidArgumentException When the arrays nest blocks deeper than `MAX_DEPTH`.
+     */
+    private static function assertDepth(int $depth): void
+    {
+        if ($depth > self::MAX_DEPTH) {
+            throw new InvalidArgumentException(\sprintf('Blocks are nested more than %d levels deep.', self::MAX_DEPTH)); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
+        }
+    }
+
+    /**
+     * The name as the parser reads it back from a delimiter: a name without a namespace belongs
+     * to `core`, so `paragraph` and `core/paragraph` are one block and are stored as one name.
+     * Kept as given, a visitor matching `core/paragraph` would miss the node until a reparse.
+     *
      * @throws InvalidArgumentException When the name would not survive a serialize and reparse.
      */
-    private function assertBlockName(?string $blockName): void
+    private function blockNameFrom(?string $blockName): ?string
     {
         if ($blockName === null || $blockName === self::ROOT_BLOCK_NAME) {
-            return;
+            return $blockName;
         }
 
         if (\preg_match(self::BLOCK_NAME_PATTERN, $blockName) !== 1) {
@@ -953,6 +1250,34 @@ final class BlockNode implements Stringable
             ));
             // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
         }
+
+        return \str_contains($blockName, '/') ? $blockName : 'core/' . $blockName;
+    }
+
+    /**
+     * A freeform node serializes without delimiters, so its children would be written straight
+     * into its parent and reparse as that many siblings.
+     *
+     * @throws LogicException
+     */
+    private function assertNamed(): void
+    {
+        if ($this->blockName === null) {
+            throw $this->freeformParent();
+        }
+    }
+
+    private function freeformParent(): LogicException
+    {
+        return new LogicException('Cannot add inner blocks to a freeform node: it has no delimiters to hold them, give it a block name.');
+    }
+
+    /**
+     * How the node is named in an exception message.
+     */
+    private function label(): string
+    {
+        return $this->blockName ?? '(freeform)';
     }
 
     /**
@@ -1007,9 +1332,10 @@ final class BlockNode implements Stringable
         foreach ($this->innerBlocks as $index => $child) {
             if (isset($leaving[\spl_object_id($child)])) {
                 $indexes[] = $index;
-            } else {
-                $kept[] = $child;
+                continue;
             }
+
+            $kept[] = $child;
         }
         if ($indexes === []) {
             return [];
@@ -1037,13 +1363,16 @@ final class BlockNode implements Stringable
      *                                  wrapper built from a hook holds it while it is still listed
      *                                  here, which is the one case where a held node may point
      *                                  elsewhere.
+     * @return int How many times the node holds `$replacing` that way. The caller adds them up
+     *             over the nodes taking its place, see `assertHeldOnce()`.
      *
      * @throws LogicException
      */
-    private function assertAdoptable(BlockNode $node, ?BlockNode $replacing = null): void
+    private function assertAdoptable(BlockNode $node, ?BlockNode $replacing = null): int
     {
         $this->assertNotRoot($node->blockName);
 
+        $held = 0;
         $pending = [$node];
         while ($pending !== []) {
             $current = \array_pop($pending);
@@ -1051,25 +1380,21 @@ final class BlockNode implements Stringable
                 // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
                 throw new LogicException(\sprintf(
                     'Cannot add block "%s" to "%s": that would close a cycle, the block already holds it.',
-                    $node->getBlockName() ?? '(freeform)',
-                    $this->getBlockName() ?? '(freeform)',
+                    $node->label(),
+                    $this->label(),
                 ));
                 // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
             }
 
             foreach ($current->innerBlocks as $child) {
-                if ($child->parent !== $current && $child !== $replacing) {
-                    // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
-                    throw new LogicException(\sprintf(
-                        'Cannot add block "%s" to "%s": it holds "%s", which is still listed under "%s". Wrap only the node being left, and return the wrapper from leave().',
-                        $node->getBlockName() ?? '(freeform)',
-                        $this->getBlockName() ?? '(freeform)',
-                        $child->getBlockName() ?? '(freeform)',
-                        $child->parent?->getBlockName() ?? '(freeform)',
-                    ));
-                    // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
-                }
                 $pending[] = $child;
+                if ($child->parent === $current) {
+                    continue;
+                }
+                if ($child !== $replacing) {
+                    throw $this->heldElsewhere($node, $child); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
+                }
+                $held++;
             }
         }
 
@@ -1079,11 +1404,54 @@ final class BlockNode implements Stringable
             // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
             throw new LogicException(\sprintf(
                 'Cannot move block "%s" out of "%s" while a visitor is visiting its children: return a copy or a new node instead.',
-                $node->getBlockName() ?? '(freeform)',
-                $parent->getBlockName() ?? '(freeform)',
+                $node->label(),
+                $parent->label(),
             ));
             // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
         }
+
+        return $held;
+    }
+
+    /**
+     * The refusal of a node that holds a block whose parent is another node.
+     */
+    private function heldElsewhere(BlockNode $node, BlockNode $held): LogicException
+    {
+        // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+        return new LogicException(\sprintf(
+            'Cannot add block "%s" to "%s": it holds "%s", which is still listed under %s. Wrap only the node being left, and return the wrapper from leave().',
+            $node->label(),
+            $this->label(),
+            $held->label(),
+            $held->parent instanceof self ? \sprintf('"%s"', $held->parent->label()) : 'no parent',
+        ));
+        // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+    }
+
+    /**
+     * A replaced child can come back once among the nodes taking its place: as itself, or held
+     * by one wrapper built from a hook. More than that and it would be listed in two places,
+     * serialize twice and share every change.
+     *
+     * @param int $holders How many times the replacements list or hold the child.
+     *
+     * @throws LogicException
+     */
+    private function assertHeldOnce(BlockNode $old, int $holders): void
+    {
+        if ($holders <= 1) {
+            return;
+        }
+
+        // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+        throw new LogicException(\sprintf(
+            'Cannot replace block "%s" under "%s" by nodes that list or hold it %d times: a block appears at most once in the tree. Return a copy for the others.',
+            $old->label(),
+            $this->label(),
+            $holders,
+        ));
+        // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
     }
 
     /**
@@ -1124,7 +1492,7 @@ final class BlockNode implements Stringable
         // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
         throw new LogicException(\sprintf(
             'Cannot add a root node to "%s": a root has no delimiters, use its inner blocks instead.',
-            $this->getBlockName() ?? '(freeform)',
+            $this->label(),
         ));
         // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
     }
@@ -1141,7 +1509,7 @@ final class BlockNode implements Stringable
         // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
         throw new LogicException(\sprintf(
             'Cannot change the children of "%s" while a visitor is visiting them. Visitors must not mutate ancestors or siblings; return a value from leave() instead.',
-            $this->getBlockName() ?? '(freeform)',
+            $this->label(),
         ));
         // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
     }
@@ -1162,8 +1530,8 @@ final class BlockNode implements Stringable
                 // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
                 throw new LogicException(\sprintf(
                     'Cannot add block "%s" to "%s" twice: a block appears at most once in the tree.',
-                    $node->getBlockName() ?? '(freeform)',
-                    $this->getBlockName() ?? '(freeform)',
+                    $node->label(),
+                    $this->label(),
                 ));
                 // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
             }
@@ -1179,11 +1547,10 @@ final class BlockNode implements Stringable
     private function spliceChild(int $index, array $replacements, string $separator): void
     {
         if (\count($replacements) === 1) {
-            // A swap leaves the placeholder where it is, and overwriting an existing index keeps a list.
-            $innerBlocks = $this->innerBlocks;
-            $innerBlocks[$index] = $replacements[0];
-            /** @var list<BlockNode> $innerBlocks */
-            $this->innerBlocks = $innerBlocks;
+            // A swap leaves the placeholder where it is. Written in place: going through a copy
+            // of the list would cost its length on every swap, which makes replacing each child
+            // of a wide parent from enter() quadratic. Overwriting an existing index keeps a list.
+            $this->innerBlocks[$index] = $replacements[0]; // @phpstan-ignore assign.propertyType
 
             return;
         }
@@ -1209,19 +1576,22 @@ final class BlockNode implements Stringable
                 throw new OutOfRangeException(\sprintf('No inner block at index %d, valid indexes are 0 to %d.', $index, $count - 1)); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
             }
 
+            $old = $this->innerBlocks[$index];
+            $holders = 0;
             foreach ($nodes as $node) {
-                if ($node->parent === $this && $node !== $this->innerBlocks[$index]) {
+                if ($node->parent === $this && $node !== $old) {
                     // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
                     throw new LogicException(\sprintf(
                         'Cannot replace child %d of "%s" by one of its siblings, use replaceInnerBlockAt() to move a child.',
                         $index,
-                        $this->getBlockName() ?? '(freeform)',
+                        $this->label(),
                     ));
                     // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
                 }
-                $this->assertAdoptable($node, $this->innerBlocks[$index]);
+                $holders += $this->assertAdoptable($node, $old) + ($node === $old ? 1 : 0);
                 $adopted[] = $node;
             }
+            $this->assertHeldOnce($old, $holders);
         }
         $this->assertDistinct($adopted);
 
@@ -1299,7 +1669,12 @@ final class BlockNode implements Stringable
      * A container the parser left empty keeps its opening and closing markup in a single chunk,
      * so the chunk is cut where its children go (see `Tags::emptyPosition()`) and they land
      * between the two halves; otherwise they would serialize after the wrapper instead of inside
-     * it. Only called when inserting: content set by hand is taken as given.
+     * it. Only called when the first children are inserted: the constructor and
+     * `setInnerContent()` never cut a chunk, they put the placeholders after it.
+     *
+     * Nothing tells a chunk the parser left from one set by hand, nor a container from an
+     * element holding text, so a lone `<p>Intro</p>` is cut before `</p>` like `<li>Item</li>`,
+     * where a nested list does belong.
      */
     private function splitEmptyContainer(): void
     {

@@ -5,15 +5,15 @@ declare(strict_types=1);
 namespace n5s\BlockVisitor\Tests\Unit;
 
 use Closure;
-use LogicException;
 use n5s\BlockVisitor\BlockNode;
 use n5s\BlockVisitor\BlockTraverser;
+use n5s\BlockVisitor\Exception\LogicException;
 use n5s\BlockVisitor\Tests\Support\RecordingVisitor;
 use n5s\BlockVisitor\Tests\TestCase;
 use n5s\BlockVisitor\Visitor\AbstractBlockVisitor;
 use n5s\BlockVisitor\Visitor\Traversal;
+use PHPUnit\Framework\Assert;
 use PHPUnit\Framework\Attributes\DataProvider;
-use RuntimeException;
 
 final class BlockTraverserTest extends TestCase
 {
@@ -36,6 +36,14 @@ HTML;
 HTML;
 
     private const string TWO_TOP_LEVEL = self::GROUP . "\n\n" . self::HEADING;
+
+    private const string NESTED = <<<'HTML'
+<!-- wp:group --><div class="wp-block-group"><!-- wp:columns --><div class="wp-block-columns"><!-- wp:column --><div class="wp-block-column"><!-- wp:paragraph --><p>P</p><!-- /wp:paragraph --></div><!-- /wp:column --></div><!-- /wp:columns --></div><!-- /wp:group -->
+HTML;
+
+    private const string PENDING_AT_EVERY_LEVEL = <<<'HTML'
+<!-- wp:heading --><h2>H</h2><!-- /wp:heading --><!-- wp:group --><div class="wp-block-group"><!-- wp:paragraph --><p>A</p><!-- /wp:paragraph --><!-- wp:columns --><div class="wp-block-columns"><!-- wp:column --><div class="wp-block-column">1</div><!-- /wp:column --><!-- wp:column --><div class="wp-block-column">2</div><!-- /wp:column --></div><!-- /wp:columns --><!-- wp:paragraph --><p>B</p><!-- /wp:paragraph --></div><!-- /wp:group --><!-- wp:quote --><blockquote>Q</blockquote><!-- /wp:quote -->
+HTML;
 
     // ------------------------------------------------------------------
     //  Construction
@@ -507,6 +515,7 @@ HTML
         });
 
         $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('Cannot change the children of "core/group"');
 
         (new BlockTraverser($visitor))->traverse(self::GROUP);
     }
@@ -514,10 +523,10 @@ HTML
     public function testVisitorExceptionsPropagate(): void
     {
         $visitor = $this->logger(enter: static function (): never {
-            throw new RuntimeException('attachment missing');
+            throw new \RuntimeException('attachment missing');
         });
 
-        $this->expectException(RuntimeException::class);
+        $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('attachment missing');
 
         (new BlockTraverser($visitor))->traverse(self::GROUP);
@@ -538,18 +547,20 @@ HTML
         $visitor = $this->logger(leave: static fn (BlockNode $block): ?BlockNode => $block->getBlockName() === 'core/paragraph' ? $block->getParent() : null);
 
         $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('Cannot add block "core/group" to "core/group": that would close a cycle');
 
         (new BlockTraverser($visitor))->traverse(self::GROUP);
     }
 
-    public function testExceptionFromLeaveLeavesStagedReplacementsUnapplied(): void
+    public function testAnExceptionFromLeaveAfterAStagedRemovalPropagatesAndReleasesTheLocks(): void
     {
-        $visitor = $this->logger(leave: static function (BlockNode $block): ?Traversal {
+        $boom = new \RuntimeException('boom');
+        $visitor = $this->logger(leave: static function (BlockNode $block) use ($boom): ?Traversal {
             if (\str_contains($block->getInnerHTML(), '<p>A</p>')) {
                 return Traversal::Remove;
             }
             if (\str_contains($block->getInnerHTML(), '<p>B</p>')) {
-                throw new RuntimeException('boom');
+                throw $boom;
             }
 
             return null;
@@ -559,11 +570,16 @@ HTML
         try {
             (new BlockTraverser($visitor))->traverse($root);
             $this->fail('The visitor exception should propagate');
-        } catch (RuntimeException) {
+        } catch (\RuntimeException $exception) {
+            $this->assertSame($boom, $exception);
         }
 
-        // Documents the undefined state: the staged removal of A was never applied.
-        $this->assertCount(2, $root->getInnerBlocks()[0]->getInnerBlocks());
+        // The tree itself is undefined after a throw; only the locks are promised to be gone.
+        $group = $root->getInnerBlocks()[0];
+        $group->setInnerBlocks([]);
+        $root->appendInnerBlock(new BlockNode('core/late'));
+        $this->assertSame([], $group->getInnerBlocks());
+        $this->assertSame('core/late', $root->getInnerBlocks()[1]->getBlockName());
     }
 
     public function testEnterReturningTheSameInstanceIsANoOp(): void
@@ -620,6 +636,7 @@ HTML
         $root = BlockNode::createRoot(self::GROUP);
 
         $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('Cannot change the children of "@root"');
 
         (new BlockTraverser($visitor))->traverse($root);
     }
@@ -656,8 +673,35 @@ HTML
         });
 
         $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('Cannot change the children of "core/group"');
 
         (new BlockTraverser($visitor))->traverse(self::GROUP);
+    }
+
+    public function testInsertingASiblingFromAHookIsRejectedBeforeAnythingChanges(): void
+    {
+        $root = BlockNode::createRoot(self::GROUP);
+        $group = $root->getInnerBlocks()[0];
+        $children = $group->getInnerBlocks();
+        $inserted = BlockNode::createFromString('<!-- wp:paragraph --><p>X</p><!-- /wp:paragraph -->');
+        $visitor = $this->logger(leave: static function (BlockNode $block) use ($inserted): null {
+            if (\str_contains($block->getInnerHTML(), '<p>B</p>')) {
+                $block->getParent()?->insertInnerBlockAt(0, $inserted);
+            }
+
+            return null;
+        });
+
+        try {
+            (new BlockTraverser($visitor))->traverse($root);
+            $this->fail('Inserting into the parent should be rejected');
+        } catch (LogicException $exception) {
+            $this->assertStringContainsString('Cannot change the children of "core/group" while a visitor is visiting them', $exception->getMessage());
+        }
+
+        $this->assertSame($children, $group->getInnerBlocks());
+        $this->assertNull($inserted->getParent());
+        $this->assertSame(self::GROUP, (string) $root);
     }
 
     public function testAGrandchildTouchingItsGrandparentIsRejectedBeforeTheParentLeaves(): void
@@ -673,7 +717,8 @@ HTML
         try {
             (new BlockTraverser($visitor))->traverse(self::GROUP);
             $this->fail('The change to the root should be rejected');
-        } catch (LogicException) {
+        } catch (LogicException $exception) {
+            $this->assertStringContainsString('Cannot change the children of "@root"', $exception->getMessage());
         }
 
         $this->assertNotContains('leave core/group', $visitor->log);
@@ -780,7 +825,8 @@ HTML
         try {
             (new BlockTraverser($visitor))->traverse(self::GROUP);
             $this->fail('The change to the parent should be rejected');
-        } catch (LogicException) {
+        } catch (LogicException $exception) {
+            $this->assertStringContainsString('Cannot change the children of "core/group"', $exception->getMessage());
         }
 
         $this->assertFalse($reachedAfterTheCall);
@@ -806,6 +852,7 @@ HTML
         (new BlockTraverser($visitor))->traverse($root);
 
         $this->assertInstanceOf(LogicException::class, $caught);
+        $this->assertStringContainsString('Cannot move block "core/heading" out of "@root"', $caught->getMessage());
         $this->assertCount(2, $root->getInnerBlocks()[0]->getInnerBlocks());
         $this->assertSame($root, $heading->getParent());
         $this->assertSame(self::TWO_TOP_LEVEL, (string) $root);
@@ -860,21 +907,46 @@ HTML
 
     public function testUnwrappingAWideBlockFromLeaveStaysLinear(): void
     {
-        $root = BlockNode::createRoot('');
-        $root->appendInnerBlock(BlockNode::create([
-            'blockName' => 'core/group',
-            'innerBlocks' => \array_fill(0, 20000, ['blockName' => 'core/paragraph', 'innerContent' => ['<p>x</p>']]),
-            'innerContent' => ['<div class="wp-block-group">', '</div>'],
-        ]));
         $visitor = $this->logger(leave: static fn (BlockNode $block): ?array => $block->getBlockName() === 'core/group' ? $block->getInnerBlocks() : null);
 
-        $start = \hrtime(true);
-        (new BlockTraverser($visitor))->traverse($root);
-        $elapsed = (\hrtime(true) - $start) / 1e9;
+        $small = $this->timeTraversalOfAWideGroup($visitor, 5000);
+        $large = $this->timeTraversalOfAWideGroup($visitor, 20000, static function (BlockNode $root): void {
+            self::assertCount(20000, $root->getInnerBlocks());
+        });
 
-        $this->assertCount(20000, $root->getInnerBlocks());
-        // Linear takes a few hundredths of a second here; the quadratic version took seconds.
-        $this->assertLessThan(1.0, $elapsed);
+        // Quadratic would be 16x; leave room for noise.
+        $this->assertLessThan(8 * $small, $large);
+    }
+
+    public function testReplacingEveryChildOfAWideParentFromEnterStaysLinear(): void
+    {
+        $visitor = $this->logger(enter: static fn (BlockNode $block): ?BlockNode => $block->getBlockName() === 'core/paragraph' ? new BlockNode('core/heading', [], [], ['<h2>x</h2>']) : null);
+
+        $small = $this->timeTraversalOfAWideGroup($visitor, 5000);
+        $large = $this->timeTraversalOfAWideGroup($visitor, 20000, static function (BlockNode $root): void {
+            $children = $root->getInnerBlocks()[0]->getInnerBlocks();
+            self::assertCount(20000, $children);
+            self::assertSame('core/heading', $children[19999]->getBlockName());
+        });
+
+        // Quadratic would be 16x; leave room for noise.
+        $this->assertLessThan(8 * $small, $large);
+    }
+
+    public function testWrappingEveryChildOfAWideParentFromLeaveStaysLinear(): void
+    {
+        $visitor = $this->logger(leave: static fn (BlockNode $block): ?BlockNode => $block->getBlockName() === 'core/paragraph' ? BlockNode::wrap($block, 'core/column') : null);
+
+        $small = $this->timeTraversalOfAWideGroup($visitor, 5000);
+        $large = $this->timeTraversalOfAWideGroup($visitor, 20000, static function (BlockNode $root): void {
+            $children = $root->getInnerBlocks()[0]->getInnerBlocks();
+            self::assertCount(20000, $children);
+            self::assertSame('core/column', $children[19999]->getBlockName());
+            self::assertSame($children[19999], $children[19999]->getInnerBlocks()[0]->getParent());
+        });
+
+        // Quadratic would be 16x; leave room for noise.
+        $this->assertLessThan(8 * $small, $large);
     }
 
     #[DataProvider('pendingWrapperHijackProvider')]
@@ -982,21 +1054,71 @@ HTML
         (new BlockTraverser($visitor))->traverse(self::GROUP);
     }
 
-    public function testTheTreeIsUnlockedAfterAVisitorThrows(): void
+    #[DataProvider('throwingHookProvider')]
+    public function testEveryLockedListIsReleasedWhenAHookThrowsAtDepth(string $hook): void
     {
-        $visitor = $this->logger(enter: static function (): never {
-            throw new RuntimeException('boom');
-        });
-        $root = BlockNode::createRoot(self::GROUP);
+        $boom = new \RuntimeException('boom');
+        $throw = static function (BlockNode $block) use ($boom): null {
+            if ($block->getBlockName() === 'core/paragraph') {
+                throw $boom;
+            }
+
+            return null;
+        };
+        $visitor = $hook === 'enter' ? $this->logger(enter: $throw) : $this->logger(leave: $throw);
+        $root = BlockNode::createRoot(self::NESTED);
 
         try {
             (new BlockTraverser($visitor))->traverse($root);
-        } catch (RuntimeException) {
+            $this->fail('The visitor exception should propagate');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame($boom, $exception);
         }
 
-        $root->appendInnerBlock(new BlockNode('core/late'));
-        $root->getInnerBlocks()[0]->removeInnerBlockAt(0);
-        $this->assertCount(2, $root->getInnerBlocks());
+        // root, group, columns and column were all locked when the paragraph hook threw.
+        $this->assertEveryLevelOfNestedCanChange($root);
+    }
+
+    /**
+     * @return \Iterator<string, array{string}>
+     */
+    public static function throwingHookProvider(): \Iterator
+    {
+        yield 'enter()' => ['enter'];
+        yield 'leave()' => ['leave'];
+    }
+
+    public function testEveryLockedListIsReleasedWhenANestedTraversalThrows(): void
+    {
+        $boom = new \RuntimeException('boom');
+        $inner = $this->logger(enter: static function (BlockNode $block) use ($boom): null {
+            if ($block->getBlockName() === 'core/paragraph') {
+                throw $boom;
+            }
+
+            return null;
+        });
+        $outer = $this->logger(enter: static function (BlockNode $block) use ($inner): null {
+            if ($block->getBlockName() === 'core/column') {
+                $root = $block->getParent()?->getParent()?->getParent();
+                Assert::assertInstanceOf(BlockNode::class, $root);
+                (new BlockTraverser($inner))->traverse($root);
+            }
+
+            return null;
+        });
+        $root = BlockNode::createRoot(self::NESTED);
+
+        try {
+            (new BlockTraverser($outer))->traverse($root);
+            $this->fail('The nested visitor exception should propagate through the outer pass');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame($boom, $exception);
+        }
+
+        $this->assertNotContains('leave core/column', $outer->log);
+        // root, group and columns were locked twice, by both passes, and column once.
+        $this->assertEveryLevelOfNestedCanChange($root);
     }
 
     public function testANestedTraversalOfAnAncestorCannotChangeIt(): void
@@ -1057,12 +1179,13 @@ HTML
     public function testAfterTraverseIsSkippedWhenAHookThrows(): void
     {
         $visitor = $this->logger(enter: static function (): never {
-            throw new RuntimeException('boom');
+            throw new \RuntimeException('boom');
         });
 
         try {
             (new BlockTraverser($visitor))->traverse('<!-- wp:paragraph /-->');
-        } catch (RuntimeException) {
+            $this->fail('The visitor exception should propagate');
+        } catch (\RuntimeException) {
         }
 
         $this->assertSame(['before @root', 'enter core/paragraph'], $visitor->log);
@@ -1102,12 +1225,498 @@ HTML
     }
 
     // ------------------------------------------------------------------
+    //  A block appears once
+    // ------------------------------------------------------------------
+
+    public function testLeaveCannotReturnTheNodeBothWrappedAndAsItself(): void
+    {
+        $visitor = $this->logger(leave: static fn (BlockNode $block): ?array => $block->getBlockName() === 'core/paragraph'
+            ? [BlockNode::wrap($block, 'core/column'), $block]
+            : null);
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('Cannot replace block "core/paragraph" under "core/group" by nodes that list or hold it 2 times');
+
+        (new BlockTraverser($visitor))->traverse(self::GROUP);
+    }
+
+    public function testLeaveCannotReturnTheNodeInsideTwoWrappers(): void
+    {
+        $visitor = $this->logger(leave: static fn (BlockNode $block): ?array => $block->getBlockName() === 'core/paragraph'
+            ? [BlockNode::wrap($block, 'core/a'), BlockNode::wrap($block, 'core/b')]
+            : null);
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('Cannot replace block "core/paragraph" under "core/group" by nodes that list or hold it 2 times');
+
+        (new BlockTraverser($visitor))->traverse(self::GROUP);
+    }
+
+    public function testLeaveCanReturnTheWrappedNodeAmongNewSiblings(): void
+    {
+        $visitor = $this->logger(leave: static fn (BlockNode $block): ?array => $block->getBlockName() === 'core/paragraph'
+            ? [new BlockNode('core/before'), BlockNode::wrap($block, 'core/column'), new BlockNode('core/after')]
+            : null);
+
+        $root = (new BlockTraverser($visitor))->traverse(self::GROUP);
+        $group = $root->getInnerBlocks()[0];
+
+        $this->assertSame(
+            ['core/before', 'core/column', 'core/after', 'core/before', 'core/column', 'core/after'],
+            \array_map(static fn (BlockNode $block): ?string => $block->getBlockName(), $group->getInnerBlocks()),
+        );
+        $column = $group->getInnerBlocks()[1];
+        $this->assertSame($column, $column->getInnerBlocks()[0]->getParent());
+        $this->assertSame(2, \substr_count((string) $root, '<p>A</p>') + \substr_count((string) $root, '<p>B</p>'));
+    }
+
+    public function testEnterCannotReturnAWrapperOfTheCurrentNode(): void
+    {
+        $visitor = $this->logger(enter: static fn (BlockNode $block): ?BlockNode => $block->getBlockName() === 'core/paragraph'
+            ? BlockNode::wrap($block, 'core/column')
+            : null);
+        $root = BlockNode::createRoot(self::GROUP);
+        $before = (string) $root;
+
+        try {
+            (new BlockTraverser($visitor))->traverse($root);
+            $this->fail('The wrapper was accepted.');
+        } catch (LogicException $exception) {
+            $this->assertStringContainsString(
+                'enter() cannot return a node that holds the current one ("core/paragraph" inside "core/column")',
+                $exception->getMessage(),
+            );
+        }
+
+        $this->assertSame($before, (string) $root);
+        $this->assertSame(['enter core/group', 'enter core/paragraph'], \array_slice($visitor->log, 1));
+    }
+
+    public function testEnterCannotReturnANodeHoldingTheCurrentOneDeeper(): void
+    {
+        $visitor = $this->logger(enter: static fn (BlockNode $block): ?BlockNode => $block->getBlockName() === 'core/paragraph'
+            ? BlockNode::wrap(BlockNode::wrap($block, 'core/column'), 'core/columns')
+            : null);
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('("core/paragraph" inside "core/columns")');
+
+        (new BlockTraverser($visitor))->traverse(self::GROUP);
+    }
+
+    // ------------------------------------------------------------------
+    //  Siblings
+    // ------------------------------------------------------------------
+
+    public function testAChangeInsideASiblingStillToVisitIsNotRejectedAndIsVisitedAsChanged(): void
+    {
+        $visitor = $this->logger(enter: static function (BlockNode $block): null {
+            $parent = $block->getParent();
+            if ($parent?->isRoot() === true && $parent->indexOf($block) === 0) {
+                $parent->getInnerBlocks()[1]->removeInnerBlockAt(0);
+            }
+
+            return null;
+        });
+
+        $root = (new BlockTraverser($visitor))->traverse(self::GROUP . self::GROUP);
+
+        $this->assertCount(3, \array_keys($visitor->log, 'enter core/paragraph', true));
+        $this->assertCount(1, $root->getInnerBlocks()[1]->getInnerBlocks());
+    }
+
+    public function testAChangeInsideASiblingAlreadyVisitedIsNotVisitedAgain(): void
+    {
+        $visitor = $this->logger(enter: static function (BlockNode $block): null {
+            $parent = $block->getParent();
+            if ($parent?->isRoot() === true && $parent->indexOf($block) === 1) {
+                $parent->getInnerBlocks()[0]->appendInnerBlock(new BlockNode('core/late'));
+            }
+
+            return null;
+        });
+
+        $root = (new BlockTraverser($visitor))->traverse(self::GROUP . self::GROUP);
+
+        $this->assertNotContains('enter core/late', $visitor->log);
+        $this->assertCount(3, $root->getInnerBlocks()[0]->getInnerBlocks());
+    }
+
+    // ------------------------------------------------------------------
+    //  Nodes returned from enter()
+    // ------------------------------------------------------------------
+
+    /**
+     * @param Closure(BlockNode): ?BlockNode $ancestor
+     */
+    #[DataProvider('ancestorProvider')]
+    public function testEnterReturningAnAncestorIsRejectedBeforeAnythingChanges(Closure $ancestor, string $holder): void
+    {
+        $root = BlockNode::createRoot(self::GROUP);
+        $group = $root->getInnerBlocks()[0];
+        $children = $group->getInnerBlocks();
+        $visitor = $this->logger(enter: static fn (BlockNode $block): ?BlockNode => \str_contains($block->getInnerHTML(), '<p>A</p>') ? $ancestor($block) : null);
+
+        try {
+            (new BlockTraverser($visitor))->traverse($root);
+            $this->fail('Returning an ancestor from enter() should be rejected');
+        } catch (LogicException $exception) {
+            $this->assertStringContainsString(\sprintf('enter() cannot return a node that holds the current one ("core/paragraph" inside "%s")', $holder), $exception->getMessage());
+        }
+
+        $this->assertSame([$group], $root->getInnerBlocks());
+        $this->assertSame($children, $group->getInnerBlocks());
+        $this->assertSame($group, $children[0]->getParent());
+        $this->assertSame(self::GROUP, (string) $root);
+    }
+
+    /**
+     * @return \Iterator<string, array{Closure(BlockNode): ?BlockNode, string}>
+     */
+    public static function ancestorProvider(): \Iterator
+    {
+        yield 'the parent' => [static fn (BlockNode $block): ?BlockNode => $block->getParent(), 'core/group'];
+        yield 'the traversal root' => [static fn (BlockNode $block): ?BlockNode => $block->getParent()?->getParent(), '@root'];
+    }
+
+    public function testEnterReturningAChildOfTheGrandparentIsRejectedBeforeAnythingChanges(): void
+    {
+        $root = BlockNode::createRoot(self::TWO_TOP_LEVEL);
+        $group = $root->getInnerBlocks()[0];
+        $children = $group->getInnerBlocks();
+        $heading = $root->getInnerBlocks()[2];
+        $visitor = $this->logger(enter: static fn (BlockNode $block): ?BlockNode => \str_contains($block->getInnerHTML(), '<p>A</p>') ? $heading : null);
+
+        try {
+            (new BlockTraverser($visitor))->traverse($root);
+            $this->fail('Taking a child from the locked grandparent should be rejected');
+        } catch (LogicException $exception) {
+            $this->assertStringContainsString('Cannot move block "core/heading" out of "@root" while a visitor is visiting its children', $exception->getMessage());
+        }
+
+        $this->assertSame($children, $group->getInnerBlocks());
+        $this->assertSame($group, $children[0]->getParent());
+        $this->assertSame($root, $heading->getParent());
+        $this->assertSame(self::TWO_TOP_LEVEL, (string) $root);
+    }
+
+    public function testEnterReturningANodeOfAnotherTreeMovesItHere(): void
+    {
+        $other = BlockNode::createRoot('<!-- wp:quote --><blockquote><!-- wp:list --><ul><!-- wp:list-item --><li>i</li><!-- /wp:list-item --></ul><!-- /wp:list --></blockquote><!-- /wp:quote -->');
+        $quote = $other->getInnerBlocks()[0];
+        $list = $quote->getInnerBlocks()[0];
+        $root = BlockNode::createRoot(self::GROUP);
+        $group = $root->getInnerBlocks()[0];
+        $a = $group->getInnerBlocks()[0];
+        $visitor = $this->logger(enter: static fn (BlockNode $block): ?BlockNode => $block === $a ? $list : null);
+
+        (new BlockTraverser($visitor))->traverse($root);
+
+        $this->assertSame([$list, $group->getInnerBlocks()[1]], $group->getInnerBlocks());
+        $this->assertSame($group, $list->getParent());
+        $this->assertNull($a->getParent());
+        $this->assertSame([], $quote->getInnerBlocks());
+        $this->assertSame('<!-- wp:quote --><blockquote></blockquote><!-- /wp:quote -->', (string) $other);
+        $this->assertSame(<<<'HTML'
+<!-- wp:group -->
+<div class="wp-block-group"><!-- wp:list --><ul><!-- wp:list-item --><li>i</li><!-- /wp:list-item --></ul><!-- /wp:list -->
+
+<!-- wp:paragraph -->
+<p>B</p>
+<!-- /wp:paragraph --></div>
+<!-- /wp:group -->
+HTML
+, (string) $root);
+        $this->assertSame([
+            'before @root',
+            'enter core/group',
+            'enter core/paragraph',
+            'enter core/list-item',
+            'leave core/list-item',
+            'leave core/list',
+            'enter core/paragraph',
+            'leave core/paragraph',
+            'leave core/group',
+            'after @root',
+        ], $visitor->log);
+    }
+
+    public function testANestedTraversalOfAnAncestorCannotReplaceANodeFromEnter(): void
+    {
+        $root = BlockNode::createRoot(self::TWO_TOP_LEVEL);
+        $heading = $root->getInnerBlocks()[2];
+        $inner = $this->logger(enter: static fn (BlockNode $block): ?BlockNode => $block === $heading ? new BlockNode('core/separator') : null);
+        $outer = $this->logger(enter: static function (BlockNode $block) use ($root, $inner): null {
+            if (\str_contains($block->getInnerHTML(), '<p>A</p>')) {
+                (new BlockTraverser($inner))->traverse($root);
+            }
+
+            return null;
+        });
+
+        try {
+            (new BlockTraverser($outer))->traverse($root);
+            $this->fail('The nested pass should not change a list the outer pass is visiting');
+        } catch (LogicException $exception) {
+            $this->assertStringContainsString('Cannot change the children of "@root" while a visitor is visiting them', $exception->getMessage());
+        }
+
+        $this->assertSame($root, $heading->getParent());
+        $this->assertSame(self::TWO_TOP_LEVEL, (string) $root);
+    }
+
+    // ------------------------------------------------------------------
+    //  Stop with pending replacements
+    // ------------------------------------------------------------------
+
+    public function testStopAtDepthAppliesThePendingReplacementsOfEveryListAndEndsOnlyThisPass(): void
+    {
+        $stopping = $this->logger(
+            enter: static fn (BlockNode $block): ?Traversal => $block->getInnerHTML() === '<div class="wp-block-column">2</div>' ? Traversal::Stop : null,
+            leave: static fn (BlockNode $block): BlockNode|Traversal|null => match (true) {
+                $block->getBlockName() === 'core/heading' => Traversal::Remove,
+                $block->getInnerHTML() === '<p>A</p>' => new BlockNode('core/separator', [], [], ['<hr/>']),
+                $block->getInnerHTML() === '<div class="wp-block-column">1</div>' => BlockNode::wrap($block, 'core/cover', [], '<div class="cover">', '</div>'),
+                default => null,
+            },
+        );
+        $following = $this->logger();
+
+        $root = (new BlockTraverser($stopping, $following))->traverse(self::PENDING_AT_EVERY_LEVEL);
+
+        $this->assertSame(
+            '<!-- wp:group --><div class="wp-block-group"><!-- wp:separator --><hr/><!-- /wp:separator --><!-- wp:columns --><div class="wp-block-columns">'
+            . '<!-- wp:cover --><div class="cover"><!-- wp:column --><div class="wp-block-column">1</div><!-- /wp:column --></div><!-- /wp:cover -->'
+            . '<!-- wp:column --><div class="wp-block-column">2</div><!-- /wp:column --></div><!-- /wp:columns -->'
+            . '<!-- wp:paragraph --><p>B</p><!-- /wp:paragraph --></div><!-- /wp:group --><!-- wp:quote --><blockquote>Q</blockquote><!-- /wp:quote -->',
+            (string) $root,
+        );
+        $this->assertSame([
+            'before @root',
+            'enter core/heading',
+            'leave core/heading',
+            'enter core/group',
+            'enter core/paragraph',
+            'leave core/paragraph',
+            'enter core/columns',
+            'enter core/column',
+            'leave core/column',
+            'enter core/column',
+            'after @root',
+        ], $stopping->log);
+        $this->assertSame([
+            'before @root',
+            'enter core/group',
+            'enter core/separator',
+            'leave core/separator',
+            'enter core/columns',
+            'enter core/cover',
+            'enter core/column',
+            'leave core/column',
+            'leave core/cover',
+            'enter core/column',
+            'leave core/column',
+            'leave core/columns',
+            'enter core/paragraph',
+            'leave core/paragraph',
+            'leave core/group',
+            'enter core/quote',
+            'leave core/quote',
+            'after @root',
+        ], $following->log);
+    }
+
+    // ------------------------------------------------------------------
+    //  Unwrapping from leave()
+    // ------------------------------------------------------------------
+
+    public function testLeaveCanUnwrapANodeIntoItsChildren(): void
+    {
+        $root = BlockNode::createRoot(self::GROUP);
+        $group = $root->getInnerBlocks()[0];
+        [$a, $b] = $group->getInnerBlocks();
+        $visitor = $this->logger(leave: static fn (BlockNode $block): ?array => $block === $group ? $block->getInnerBlocks() : null);
+
+        (new BlockTraverser($visitor))->traverse($root);
+
+        $this->assertSame([$a, $b], $root->getInnerBlocks());
+        $this->assertSame($root, $a->getParent());
+        $this->assertSame($root, $b->getParent());
+        $this->assertSame(0, $a->getDepth());
+        $this->assertNull($group->getParent());
+        $this->assertSame([], $group->getInnerBlocks());
+        $this->assertSame(<<<'HTML'
+<!-- wp:paragraph -->
+<p>A</p>
+<!-- /wp:paragraph --><!-- wp:paragraph -->
+<p>B</p>
+<!-- /wp:paragraph -->
+HTML
+, (string) $root);
+    }
+
+    // ------------------------------------------------------------------
+    //  Copies made from a hook
+    // ------------------------------------------------------------------
+
+    /**
+     * @param Closure(BlockNode): BlockNode $copy
+     */
+    #[DataProvider('copyProvider')]
+    public function testACopyOfALockedAncestorMadeInAHookIsDetachedAndUnlocked(Closure $copy): void
+    {
+        $copies = [];
+        $visitor = $this->logger(enter: static function (BlockNode $block) use ($copy, &$copies): null {
+            $group = $block->getParent();
+            if ($group instanceof BlockNode && \str_contains($block->getInnerHTML(), '<p>A</p>')) {
+                $copies[] = $copy($group);
+            }
+
+            return null;
+        });
+        $root = (new BlockTraverser($visitor))->traverse(self::GROUP);
+
+        $this->assertCount(1, $copies);
+        [$groupCopy] = $copies;
+        $this->assertNull($groupCopy->getParent());
+        $this->assertNotSame($root->getInnerBlocks()[0], $groupCopy);
+        $groupCopy->appendInnerBlock(new BlockNode('core/separator'));
+        $groupCopy->removeInnerBlockAt(0);
+        $this->assertSame(['core/paragraph', 'core/separator'], \array_map(static fn (BlockNode $block): ?string => $block->getBlockName(), $groupCopy->getInnerBlocks()));
+        $this->assertSame(self::GROUP, (string) $root);
+    }
+
+    /**
+     * @param Closure(BlockNode): BlockNode $copy
+     */
+    #[DataProvider('copyProvider')]
+    public function testACopyMadeInLeaveCanReplaceTheNode(Closure $copy): void
+    {
+        $root = BlockNode::createRoot(self::GROUP);
+        $group = $root->getInnerBlocks()[0];
+        $visitor = $this->logger(leave: static fn (BlockNode $block): ?BlockNode => $block === $group ? $copy($block)->setAttribute('copied', true) : null);
+
+        (new BlockTraverser($visitor))->traverse($root);
+
+        $groupCopy = $root->getInnerBlocks()[0];
+        $this->assertNotSame($group, $groupCopy);
+        $this->assertSame($root, $groupCopy->getParent());
+        $this->assertNull($group->getParent());
+        $this->assertCount(2, $group->getInnerBlocks(), 'the original keeps its own children');
+        foreach ($groupCopy->getInnerBlocks() as $child) {
+            $this->assertSame($groupCopy, $child->getParent());
+            $this->assertNotContains($child, $group->getInnerBlocks());
+        }
+        $this->assertSame(\str_replace('<!-- wp:group -->', '<!-- wp:group {"copied":true} -->', self::GROUP), (string) $root);
+    }
+
+    /**
+     * @return \Iterator<string, array{Closure(BlockNode): BlockNode}>
+     */
+    public static function copyProvider(): \Iterator
+    {
+        yield 'clone' => [static fn (BlockNode $block): BlockNode => clone $block];
+        yield 'serialize' => [static function (BlockNode $block): BlockNode {
+            $copy = \unserialize(\serialize($block));
+            Assert::assertInstanceOf(BlockNode::class, $copy);
+
+            return $copy;
+        },];
+    }
+
+    // ------------------------------------------------------------------
+    //  Reparse after a mutating pass
+    // ------------------------------------------------------------------
+
+    public function testATreeMutatedByAVisitorReparsesToTheSameShape(): void
+    {
+        $visitor = $this->logger(leave: static fn (BlockNode $block): BlockNode|array|Traversal|null => match (true) {
+            $block->getBlockName() === 'core/paragraph' => BlockNode::wrap($block, 'core/group', ['wrapped' => true], '<div class="wp-block-group">', '</div>'),
+            $block->getBlockName() === 'core/heading' => [$block, new BlockNode('core/separator', [], [], ['<hr class="wp-block-separator"/>'])],
+            // Nested only: a top-level removal leaves two freeform runs side by side, which a
+            // reparse reads back as one.
+            \in_array($block->getBlockName(), ['core/image', 'core/spacer'], true) && $block->getDepth() > 0 => Traversal::Remove,
+            default => null,
+        });
+        $root = BlockNode::createRoot(self::fixture('demo.html'));
+        $before = $this->shape($root);
+
+        (new BlockTraverser($visitor))->traverse($root);
+
+        $after = $this->shape($root);
+        $this->assertNotSame($before, $after, 'the pass changed the structure');
+        $this->assertStringNotContainsString('<!-- wp:image', (string) $root);
+        $this->assertStringContainsString('<!-- wp:group {"wrapped":true} -->', (string) $root);
+
+        $reparsed = BlockNode::createRoot((string) $root);
+
+        $this->assertSame($after, $this->shape($reparsed));
+        $this->assertSame((string) $root, (string) $reparsed);
+    }
+
+    // ------------------------------------------------------------------
     //  Helpers
     // ------------------------------------------------------------------
 
     private function logger(?Closure $enter = null, ?Closure $leave = null): RecordingVisitor
     {
         return new RecordingVisitor($enter, $leave);
+    }
+
+    /**
+     * Block names and nesting at every level, freeform nodes included.
+     *
+     * @return list<array{string|null, list<mixed>}>
+     */
+    private function shape(BlockNode $node): array
+    {
+        return \array_map(fn (BlockNode $child): array => [$child->getBlockName(), $this->shape($child)], $node->getInnerBlocks());
+    }
+
+    /**
+     * Changes the children list at every level of a tree built from `NESTED`.
+     */
+    private function assertEveryLevelOfNestedCanChange(BlockNode $root): void
+    {
+        $group = $root->getInnerBlocks()[0];
+        $columns = $group->getInnerBlocks()[0];
+        $column = $columns->getInnerBlocks()[0];
+
+        $root->appendInnerBlock(new BlockNode('core/late'));
+        $group->appendInnerBlock(new BlockNode('core/spacer'));
+        $columns->appendInnerBlock(new BlockNode('core/column'));
+        $column->removeInnerBlockAt(0);
+
+        $names = static fn (BlockNode $node): array => \array_map(static fn (BlockNode $block): ?string => $block->getBlockName(), $node->getInnerBlocks());
+        $this->assertSame(['core/group', 'core/late'], $names($root));
+        $this->assertSame(['core/columns', 'core/spacer'], $names($group));
+        $this->assertSame(['core/column', 'core/column'], $names($columns));
+        $this->assertSame([], $column->getInnerBlocks());
+    }
+
+    /**
+     * Times one traversal of a root holding a group with the given number of paragraphs.
+     *
+     * @param (Closure(BlockNode): void)|null $check Run on the root after the traversal, untimed.
+     */
+    private function timeTraversalOfAWideGroup(RecordingVisitor $visitor, int $children, ?Closure $check = null): float
+    {
+        $root = BlockNode::createRoot('');
+        $root->appendInnerBlock(BlockNode::create([
+            'blockName' => 'core/group',
+            'innerBlocks' => \array_fill(0, $children, ['blockName' => 'core/paragraph', 'innerContent' => ['<p>x</p>']]),
+            'innerContent' => ['<div class="wp-block-group">', '</div>'],
+        ]));
+
+        $start = \hrtime(true);
+        (new BlockTraverser($visitor))->traverse($root);
+        $elapsed = (float) (\hrtime(true) - $start);
+
+        if ($check instanceof Closure) {
+            $check($root);
+        }
+
+        return $elapsed;
     }
 
     private function prioritized(int $priority, ?Closure $onEnter = null): RecordingVisitor

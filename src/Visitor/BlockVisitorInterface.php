@@ -10,12 +10,17 @@ use n5s\BlockVisitor\BlockNode;
  * Visits every node of a block tree in document order.
  *
  * Mutating the current node and its own subtree in place is always allowed.
- * Structural changes to the current node itself (replace, remove, expand, wrap)
- * go through the return value of `leave()`. Ancestors and siblings must never be
- * mutated from a visitor: the traverser rejects any change to the children of an
- * ancestor, as it rejects a returned node that is an ancestor or a sibling of the
- * current one. An exception thrown from a hook propagates and leaves the tree in an
- * undefined state.
+ * Structural changes to the current node itself go through a return value: `leave()`
+ * can replace, remove, expand or wrap it, `enter()` can only replace it.
+ *
+ * Ancestors and siblings must never be mutated from a visitor. The traverser enforces
+ * the part that would break the pass: it rejects any change to the children list of an
+ * ancestor, which is the list the siblings are in, as it rejects a returned node that is
+ * an ancestor or a sibling of the current one. The inside of a sibling is not watched:
+ * a change made there is not rejected, a sibling still to visit is visited as changed,
+ * and one already visited is not visited again.
+ *
+ * An exception thrown from a hook propagates and leaves the tree in an undefined state.
  */
 interface BlockVisitorInterface
 {
@@ -35,8 +40,9 @@ interface BlockVisitorInterface
      * Called before the children of the node are visited.
      *
      * Children added to the node here will be visited. So are the children of a node
-     * returned here: returning `BlockNode::wrap($block, ...)` would visit `$block` again
-     * and wrap it forever, wrap from `leave()` instead.
+     * returned here, which is why it cannot hold the current node: returning
+     * `BlockNode::wrap($block, ...)` would visit `$block` again and wrap it forever, so
+     * the traverser rejects it. Wrap from `leave()` instead.
      *
      * @return BlockNode|Traversal::SkipChildren|Traversal::Stop|null `null` to do nothing, a node to
      *                                                              replace the current one (its

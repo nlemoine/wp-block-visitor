@@ -21,6 +21,10 @@ enum Traversal
 
     /**
      * Stops the traversal for the current visitor.
+     *
+     * `leave()` is not called for the nodes still open. What `leave()` already returned for the
+     * lists being visited is applied, at every level, then `afterTraverse()` is called. The
+     * visitors registered after this one still get their pass.
      */
     case Stop;
 }

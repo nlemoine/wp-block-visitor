@@ -101,6 +101,7 @@ final readonly class BlockTraverser
 
             if ($result instanceof BlockNode && $result !== $child) {
                 $this->assertNotSibling($parent, $result, 'enter');
+                $this->assertNotHolding($result, $child);
                 $this->replaceUnlocked($parent, $index, $result);
                 $child = $result;
             }
@@ -143,6 +144,33 @@ final readonly class BlockTraverser
             $parent->replaceInnerBlockAt($index, $node);
         } finally {
             $parent->lockChildren();
+        }
+    }
+
+    /**
+     * Rejects a node returned from `enter()` that holds the node it replaces, which is what
+     * `BlockNode::wrap()` builds: its children are visited next, so the current node would be
+     * entered again inside it, and wrapped again, without end.
+     *
+     * @throws LogicException
+     */
+    private function assertNotHolding(BlockNode $node, BlockNode $current): void
+    {
+        $pending = $node->getInnerBlocks();
+        while ($pending !== []) {
+            $held = \array_pop($pending);
+            if ($held !== $current) {
+                \array_push($pending, ...$held->getInnerBlocks());
+                continue;
+            }
+
+            // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+            throw new LogicException(\sprintf(
+                'enter() cannot return a node that holds the current one ("%s" inside "%s"): it would be visited again. Wrap from leave() instead.',
+                $current->getBlockName() ?? '(freeform)',
+                $node->getBlockName() ?? '(freeform)',
+            ));
+            // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
         }
     }
 
