@@ -861,20 +861,18 @@ HTML
     public function testRemovingEveryChildOfAWideParentStaysLinear(): void
     {
         $visitor = $this->logger(leave: static fn (BlockNode $block): ?Traversal => $block->getBlockName() === 'core/paragraph' ? Traversal::Remove : null);
-        $markup = static fn (int $count): string => '<!-- wp:group --><div>' . \str_repeat("<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->\n\n", $count) . '</div><!-- /wp:group -->';
-        $time = static function (string $html) use ($visitor): float {
-            $root = BlockNode::createRoot($html);
+
+        self::assertStaysLinear(static function (int $count) use ($visitor): float {
+            $root = BlockNode::createRoot('<!-- wp:group --><div>' . \str_repeat("<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->\n\n", $count) . '</div><!-- /wp:group -->');
+
             $start = \hrtime(true);
             (new BlockTraverser($visitor))->traverse($root);
+            $elapsed = (float) (\hrtime(true) - $start);
 
-            return (float) (\hrtime(true) - $start);
-        };
+            self::assertSame([], $root->getInnerBlocks()[0]->getInnerBlocks());
 
-        $small = $time($markup(5000));
-        $large = $time($markup(20000));
-
-        // Quadratic would be 16x; leave room for noise.
-        $this->assertLessThan(8 * $small, $large);
+            return $elapsed;
+        });
     }
 
     public function testAnAncestorChangeFailsInsideTheHookThatMakesIt(): void
@@ -976,44 +974,32 @@ HTML
     {
         $visitor = $this->logger(leave: static fn (BlockNode $block): ?array => $block->getBlockName() === 'core/group' ? $block->getInnerBlocks() : null);
 
-        $small = $this->timeTraversalOfAWideGroup($visitor, 5000);
-        $large = $this->timeTraversalOfAWideGroup($visitor, 20000, static function (BlockNode $root): void {
-            self::assertCount(20000, $root->getInnerBlocks());
-        });
-
-        // Quadratic would be 16x; leave room for noise.
-        $this->assertLessThan(8 * $small, $large);
+        self::assertStaysLinear(fn (int $count): float => $this->timeTraversalOfAWideGroup($visitor, $count, static function (BlockNode $root) use ($count): void {
+            self::assertCount($count, $root->getInnerBlocks());
+        }));
     }
 
     public function testReplacingEveryChildOfAWideParentFromEnterStaysLinear(): void
     {
         $visitor = $this->logger(enter: static fn (BlockNode $block): ?BlockNode => $block->getBlockName() === 'core/paragraph' ? new BlockNode('core/heading', [], [], ['<h2>x</h2>']) : null);
 
-        $small = $this->timeTraversalOfAWideGroup($visitor, 5000);
-        $large = $this->timeTraversalOfAWideGroup($visitor, 20000, static function (BlockNode $root): void {
+        self::assertStaysLinear(fn (int $count): float => $this->timeTraversalOfAWideGroup($visitor, $count, static function (BlockNode $root) use ($count): void {
             $children = $root->getInnerBlocks()[0]->getInnerBlocks();
-            self::assertCount(20000, $children);
-            self::assertSame('core/heading', $children[19999]->getBlockName());
-        });
-
-        // Quadratic would be 16x; leave room for noise.
-        $this->assertLessThan(8 * $small, $large);
+            self::assertCount($count, $children);
+            self::assertSame('core/heading', $children[$count - 1]->getBlockName());
+        }));
     }
 
     public function testWrappingEveryChildOfAWideParentFromLeaveStaysLinear(): void
     {
         $visitor = $this->logger(leave: static fn (BlockNode $block): ?BlockNode => $block->getBlockName() === 'core/paragraph' ? BlockNode::wrap($block, 'core/column') : null);
 
-        $small = $this->timeTraversalOfAWideGroup($visitor, 5000);
-        $large = $this->timeTraversalOfAWideGroup($visitor, 20000, static function (BlockNode $root): void {
+        self::assertStaysLinear(fn (int $count): float => $this->timeTraversalOfAWideGroup($visitor, $count, static function (BlockNode $root) use ($count): void {
             $children = $root->getInnerBlocks()[0]->getInnerBlocks();
-            self::assertCount(20000, $children);
-            self::assertSame('core/column', $children[19999]->getBlockName());
-            self::assertSame($children[19999], $children[19999]->getInnerBlocks()[0]->getParent());
-        });
-
-        // Quadratic would be 16x; leave room for noise.
-        $this->assertLessThan(8 * $small, $large);
+            self::assertCount($count, $children);
+            self::assertSame('core/column', $children[$count - 1]->getBlockName());
+            self::assertSame($children[$count - 1], $children[$count - 1]->getInnerBlocks()[0]->getParent());
+        }));
     }
 
     #[DataProvider('pendingWrapperHijackProvider')]

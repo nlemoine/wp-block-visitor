@@ -1924,19 +1924,17 @@ final class BlockNodeTest extends TestCase
 
     public function testRemovingEveryChildOfAWideParentStaysLinear(): void
     {
-        $build = static fn (int $count): BlockNode => new BlockNode('core/group', [], \array_map(static fn (): BlockNode => new BlockNode('core/a'), \range(1, $count)));
-        $time = static function (BlockNode $node): float {
+        self::assertStaysLinear(static function (int $count): float {
+            $node = new BlockNode('core/group', [], \array_map(static fn (): BlockNode => new BlockNode('core/a'), \range(1, $count)));
+
             $start = \hrtime(true);
-            $node->applyReplacements(\array_fill(0, \count($node->getInnerBlocks()), []));
+            $node->applyReplacements(\array_fill(0, $count, []));
+            $elapsed = (float) (\hrtime(true) - $start);
 
-            return (float) (\hrtime(true) - $start);
-        };
+            self::assertSame([], $node->getInnerBlocks());
 
-        $small = $time($build(5000));
-        $large = $time($build(20000));
-
-        // Quadratic would be 16x; leave room for noise.
-        $this->assertLessThan(8 * $small, $large);
+            return $elapsed;
+        });
     }
 
     public function testTheConstructorMovesAChildThatAlreadyHasAParent(): void
@@ -2291,7 +2289,7 @@ final class BlockNodeTest extends TestCase
 
     public function testMovingManyChildrenToAnotherParentStaysLinear(): void
     {
-        $time = function (int $count): float {
+        self::assertStaysLinear(function (int $count): float {
             $from = $this->wideGroup($count);
             $to = new BlockNode('core/group', [], [], ['<div></div>']);
 
@@ -2303,13 +2301,7 @@ final class BlockNodeTest extends TestCase
             $this->assertCount($count, $to->getInnerBlocks());
 
             return $elapsed;
-        };
-
-        $small = $time(5000);
-        $large = $time(20000);
-
-        // Quadratic would be 16x; leave room for noise.
-        $this->assertLessThan(8 * $small, $large);
+        });
     }
 
     private function wideGroup(int $children): BlockNode
