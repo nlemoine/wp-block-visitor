@@ -4,6 +4,10 @@
          bootstrap="tests/bootstrap.php"
          colors="true"
          executionOrder="random"
+         failOnWarning="true"
+         failOnRisky="true"
+         failOnDeprecation="true"
+         failOnNotice="true"
          cacheDirectory=".phpunit.cache">
     <testsuites>
         <testsuite name="Unit">
