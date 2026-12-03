@@ -1468,6 +1468,69 @@ final class BlockNodeTest extends TestCase
         $this->assertSame([$inner], $outer->getInnerBlocks());
     }
 
+    /**
+     * The refused block comes second, after one the receiver accepts: a mutator that moved the
+     * blocks as it checked them would have taken the first one from its parent by then.
+     *
+     * @param Closure(BlockNode, BlockNode, BlockNode): BlockNode $attempt Given the receiver, a block it accepts and one it refuses.
+     */
+    #[DataProvider('refusedSecondBlockProvider')]
+    public function testARefusedMutationLeavesTheReceiverAndTheDonorAsTheyWere(Closure $attempt): void
+    {
+        $donor = BlockNode::createFromString('<!-- wp:group --><div><!-- wp:paragraph --><p>a</p><!-- /wp:paragraph --><!-- wp:paragraph --><p>b</p><!-- /wp:paragraph --></div><!-- /wp:group -->');
+        $top = BlockNode::createFromString('<!-- wp:columns --><div><!-- wp:column --><div><!-- wp:heading --><h2>x</h2><!-- /wp:heading --><!-- wp:quote --><blockquote>q</blockquote><!-- /wp:quote --></div><!-- /wp:column --></div><!-- /wp:columns -->');
+        $receiver = $top->getInnerBlocks()[0];
+        $accepted = $donor->getInnerBlocks()[0];
+        $donorMarkup = (string) $donor;
+        $topMarkup = (string) $top;
+        $donorChildren = $donor->getInnerBlocks();
+        $receiverChildren = $receiver->getInnerBlocks();
+        $receiverContent = $receiver->getInnerContent();
+
+        try {
+            // The top block holds the receiver: taking it in would close a cycle.
+            $attempt($receiver, $accepted, $top);
+            $this->fail('An ancestor of the receiver should be refused');
+        } catch (LogicException $exception) {
+            $this->assertStringContainsString('that would close a cycle', $exception->getMessage());
+        }
+
+        $this->assertSame($donorChildren, $donor->getInnerBlocks());
+        $this->assertSame($donor, $accepted->getParent());
+        $this->assertSame($donorMarkup, (string) $donor);
+        $this->assertSame($receiverChildren, $receiver->getInnerBlocks());
+        $this->assertSame($receiverContent, $receiver->getInnerContent());
+        $this->assertSame($top, $receiver->getParent());
+        $this->assertNull($top->getParent());
+        $this->assertSame($topMarkup, (string) $top);
+    }
+
+    /**
+     * @return \Iterator<string, array{Closure(BlockNode, BlockNode, BlockNode): BlockNode}>
+     */
+    public static function refusedSecondBlockProvider(): \Iterator
+    {
+        yield 'insertInnerBlockAt()' => [static fn (BlockNode $receiver, BlockNode $accepted, BlockNode $refused): BlockNode => $receiver->insertInnerBlockAt(1, $accepted, $refused)];
+        yield 'replaceInnerBlockAt()' => [static fn (BlockNode $receiver, BlockNode $accepted, BlockNode $refused): BlockNode => $receiver->replaceInnerBlockAt(0, $accepted, $refused)];
+        yield 'prependInnerBlocks()' => [static fn (BlockNode $receiver, BlockNode $accepted, BlockNode $refused): BlockNode => $receiver->prependInnerBlocks([$accepted, $refused])];
+        yield 'appendInnerBlocks()' => [static fn (BlockNode $receiver, BlockNode $accepted, BlockNode $refused): BlockNode => $receiver->appendInnerBlocks([$accepted, $refused])];
+        yield 'setInnerBlocks()' => [static fn (BlockNode $receiver, BlockNode $accepted, BlockNode $refused): BlockNode => $receiver->setInnerBlocks([$accepted, $refused])];
+        yield 'setInnerBlocks(), refused inside a parsed array' => [
+            static fn (BlockNode $receiver, BlockNode $accepted, BlockNode $refused): BlockNode => $receiver->setInnerBlocks([
+                $accepted,
+                ['blockName' => 'core/quote', 'innerBlocks' => [$refused]],
+            ]),
+        ];
+        yield 'prependInnerBlocks(), accepted inside a parsed array' => [
+            static fn (BlockNode $receiver, BlockNode $accepted, BlockNode $refused): BlockNode => $receiver->prependInnerBlocks([
+                ['blockName' => 'core/quote', 'innerBlocks' => [$accepted]],
+                $refused,
+            ]),
+        ];
+        yield 'applyReplacements()' => [static fn (BlockNode $receiver, BlockNode $accepted, BlockNode $refused): BlockNode => $receiver->applyReplacements([0 => [$accepted], 1 => [$refused]])];
+        yield 'applyReplacements(), both for one child' => [static fn (BlockNode $receiver, BlockNode $accepted, BlockNode $refused): BlockNode => $receiver->applyReplacements([1 => [$accepted, $refused]])];
+    }
+
     public function testPlaceholdersAreFoundFromEitherEndOfTheContent(): void
     {
         $children = \array_map(static fn (int $i): BlockNode => new BlockNode("core/n{$i}"), \range(0, 9));
