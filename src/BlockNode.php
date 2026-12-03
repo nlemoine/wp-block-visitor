@@ -21,7 +21,9 @@ use Stringable;
  * - Content that came from the parser is only rewritten when the children of this
  *   very node are mutated, so the HTML of an untouched node is written back unchanged;
  *   its delimiter is re-encoded the way `serialize_block()` encodes it.
- * - Every inserted child gets this node as parent; every removed child is detached.
+ * - Every inserted child gets this node as parent; every removed child is detached. The one
+ *   exception is a wrapper built from a hook, which lists the wrapped node while that node
+ *   still belongs to its locked parent, until the traverser swaps the two (see `wrap()`).
  * - A freeform node, which has no name and so no delimiters, has no children.
  * - A name is stored the way the parser reads it back: `paragraph` is `core/paragraph`.
  *
@@ -85,6 +87,13 @@ final class BlockNode implements Stringable
      * A counter rather than a flag, so that nested traversals of the same node unlock in turn.
      */
     private int $childrenLocks = 0;
+
+    /**
+     * The child a wrapper built from a hook lists while that child still belongs to its locked
+     * parent, see `wrap()`. The one case where a node lists a child it is not the parent of,
+     * kept so that the wrapper can refuse to take that child a second time.
+     */
+    private ?BlockNode $borrowed = null;
 
     /**
      * A child that already has a parent is moved here, as with the child mutators. Everything is
@@ -257,6 +266,8 @@ final class BlockNode implements Stringable
         // looking the child up, which is a scan of the list and would make wrapping every child
         // of a wide parent from leave() quadratic.
         if ($parent->childrenLocks > 0) {
+            $wrapper->borrowed = $child;
+
             return $wrapper;
         }
 
@@ -846,8 +857,9 @@ final class BlockNode implements Stringable
     public function __clone()
     {
         $this->parent = null;
-        // A copy made during a traversal is not part of it.
+        // A copy made during a traversal is not part of it, and its children are its own.
         $this->childrenLocks = 0;
+        $this->borrowed = null;
 
         foreach ($this->innerBlocks as $index => $child) {
             $copy = clone $child;
@@ -1371,11 +1383,16 @@ final class BlockNode implements Stringable
     private function assertAdoptable(BlockNode $node, ?BlockNode $replacing = null): int
     {
         $this->assertNotRoot($node->blockName);
+        // Replacing the borrowed child by a node that holds it is how a wrapper is put inside another.
+        $forbidden = $this->borrowedChild($replacing);
 
         $held = 0;
         $pending = [$node];
         while ($pending !== []) {
             $current = \array_pop($pending);
+            if ($current === $forbidden) {
+                throw $this->borrowedTwice($node, $current); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
+            }
             if ($current === $this) {
                 // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
                 throw new LogicException(\sprintf(
@@ -1411,6 +1428,37 @@ final class BlockNode implements Stringable
         }
 
         return $held;
+    }
+
+    /**
+     * The child this node lists without being its parent, when it is a wrapper built from a hook
+     * that the traverser has not swapped in yet.
+     *
+     * @param BlockNode|null $except The child being replaced, which a replacement may hold.
+     */
+
+    private function borrowedChild(?BlockNode $except = null): ?BlockNode
+    {
+        $borrowed = $this->borrowed;
+
+        return $borrowed === $except || $borrowed?->parent === $this ? null : $borrowed;
+    }
+
+    /**
+     * The refusal of a node that is, or holds, the child a wrapper built from a hook already
+     * lists: the child would be listed twice in the wrapper, and serialize twice.
+     */
+    private function borrowedTwice(BlockNode $node, BlockNode $borrowed): LogicException
+    {
+        // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+        return new LogicException(\sprintf(
+            'Cannot add block "%s" to "%s": this wrapper already lists "%s", which still belongs to %s. Return the wrapper from leave(), or put it in the place of that block.',
+            $node->label(),
+            $this->label(),
+            $borrowed->label(),
+            $borrowed->parent instanceof self ? \sprintf('"%s"', $borrowed->parent->label()) : 'no parent',
+        ));
+        // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
     }
 
     /**
@@ -1632,11 +1680,15 @@ final class BlockNode implements Stringable
 
     /**
      * Forgets the parent of a node that was taken out of the children, when it still points here.
+     * A child borrowed from its locked parent keeps that parent and is only forgotten.
      */
     private function detach(BlockNode $node): void
     {
         if ($node->parent === $this) {
             $node->parent = null;
+        }
+        if ($node === $this->borrowed) {
+            $this->borrowed = null;
         }
     }
 
@@ -1648,11 +1700,21 @@ final class BlockNode implements Stringable
      */
     private function handOver(BlockNode $old, array $replacements): void
     {
+        // A wrapper built from a hook lists a child that still belongs to its locked parent. That
+        // child is not this node's to give: handing it to a replacement would point it away from
+        // the parent that still lists it, and a later move would leave it listed twice.
+        if ($old->parent !== $this) {
+            $this->detach($old);
+
+            return;
+        }
+
         $pending = $replacements;
         while ($pending !== []) {
             $current = \array_pop($pending);
             if (\in_array($old, $current->innerBlocks, true)) {
                 $old->parent = $current;
+                $current->borrowed = null;
 
                 return;
             }

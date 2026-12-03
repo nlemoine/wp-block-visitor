@@ -1016,6 +1016,175 @@ HTML
         (new BlockNode('core/group'))->appendInnerBlock($orphan);
     }
 
+    public function testAWrapperPutInsideAnotherAndNotReturnedLeavesTheNodeWithItsParent(): void
+    {
+        $root = BlockNode::createRoot(self::GROUP . '<!-- wp:quote --><blockquote class="wp-block-quote"></blockquote><!-- /wp:quote -->');
+        [$group, $quote] = $root->getInnerBlocks();
+        $a = $group->getInnerBlocks()[0];
+        $visitor = $this->logger(leave: static function (BlockNode $block) use ($a): null {
+            if ($block === $a) {
+                $outer = BlockNode::wrap($block, 'core/group', [], '<div class="outer">', '</div>');
+                $outer->replaceInnerBlockAt(0, BlockNode::wrap($block, 'core/group', [], '<div class="inner">', '</div>'));
+            }
+
+            return null;
+        });
+
+        (new BlockTraverser($visitor))->traverse($root);
+
+        $this->assertSame($group, $a->getParent());
+        $this->assertSame($a, $group->getInnerBlocks()[0]);
+
+        $quote->appendInnerBlock($a);
+
+        $this->assertSame($quote, $a->getParent());
+        $this->assertCount(1, $group->getInnerBlocks());
+        $this->assertSame(1, \substr_count((string) $root, '<p>A</p>'));
+    }
+
+    public function testAWrapperPutInsideAnotherCanStillBeReturned(): void
+    {
+        $root = BlockNode::createRoot(self::GROUP);
+        $group = $root->getInnerBlocks()[0];
+        $a = $group->getInnerBlocks()[0];
+        $visitor = $this->logger(leave: static function (BlockNode $block) use ($a): ?BlockNode {
+            if ($block !== $a) {
+                return null;
+            }
+
+            $outer = BlockNode::wrap($block, 'core/group', [], '<div class="outer">', '</div>');
+            $outer->replaceInnerBlockAt(0, BlockNode::wrap($block, 'core/group', [], '<div class="inner">', '</div>'));
+
+            return $outer;
+        });
+
+        (new BlockTraverser($visitor))->traverse($root);
+
+        $outer = $group->getInnerBlocks()[0];
+        $inner = $outer->getInnerBlocks()[0];
+        $this->assertSame($group, $outer->getParent());
+        $this->assertSame($outer, $inner->getParent());
+        $this->assertSame([$a], $inner->getInnerBlocks());
+        $this->assertSame($inner, $a->getParent());
+        $this->assertStringContainsString('<div class="outer"><!-- wp:group --><div class="inner"><!-- wp:paragraph -->', (string) $root);
+        $this->assertSame(1, \substr_count((string) $root, '<p>A</p>'));
+    }
+
+    public function testANestedTraversalOfAWrapperNotReturnedLeavesTheNodeWithItsParent(): void
+    {
+        $root = BlockNode::createRoot(self::GROUP);
+        $group = $root->getInnerBlocks()[0];
+        $a = $group->getInnerBlocks()[0];
+        $wrapping = $this->logger(leave: static fn (BlockNode $block): BlockNode => BlockNode::wrap($block, 'core/column'));
+        $visitor = $this->logger(leave: static function (BlockNode $block) use ($a, $wrapping): null {
+            if ($block === $a) {
+                (new BlockTraverser($wrapping))->traverse(BlockNode::wrap($block, 'core/columns'));
+            }
+
+            return null;
+        });
+
+        (new BlockTraverser($visitor))->traverse($root);
+
+        $this->assertSame($group, $a->getParent());
+        $this->assertSame($a, $group->getInnerBlocks()[0]);
+        $this->assertSame(self::GROUP, (string) $root);
+    }
+
+    /**
+     * @param Closure(BlockNode, BlockNode, BlockNode): mixed $take
+     */
+    #[DataProvider('keptWrapperProvider')]
+    public function testAWrapperKeptAfterTheTraversalCannotTakeItsNodeASecondTime(Closure $take): void
+    {
+        $root = BlockNode::createRoot(self::GROUP);
+        $group = $root->getInnerBlocks()[0];
+        $a = $group->getInnerBlocks()[0];
+        $kept = null;
+        $visitor = $this->logger(leave: static function (BlockNode $block) use ($a, &$kept): null {
+            if ($block === $a) {
+                $kept = BlockNode::wrap($block, 'core/cover', [], '<section>', '</section>');
+            }
+
+            return null;
+        });
+        (new BlockTraverser($visitor))->traverse($root);
+        $this->assertInstanceOf(BlockNode::class, $kept);
+
+        try {
+            $take($kept, $a, $group);
+            $this->fail('The wrapper took its node a second time.');
+        } catch (LogicException $exception) {
+            $this->assertStringContainsString('this wrapper already lists "core/paragraph", which still belongs to "core/group"', $exception->getMessage());
+        }
+
+        $this->assertSame([$a], $kept->getInnerBlocks());
+        $this->assertSame($group, $a->getParent());
+        $this->assertSame($a, $group->getInnerBlocks()[0]);
+        $this->assertSame(self::GROUP, (string) $root);
+    }
+
+    /**
+     * @return \Iterator<string, array{Closure(BlockNode, BlockNode, BlockNode): mixed}>
+     */
+    public static function keptWrapperProvider(): \Iterator
+    {
+        yield 'as itself' => [static fn (BlockNode $kept, BlockNode $node, BlockNode $parent): BlockNode => $kept->appendInnerBlock($node)];
+        yield 'inside its parent' => [static fn (BlockNode $kept, BlockNode $node, BlockNode $parent): BlockNode => $kept->appendInnerBlock($parent)];
+        $nested = static fn (BlockNode $kept, BlockNode $node, BlockNode $parent): BlockNode => $kept->appendInnerBlocks([
+            ['blockName' => 'core/group', 'innerBlocks' => [$node]],
+        ]);
+        yield 'nested in a parsed array' => [$nested];
+        yield 'in a new list' => [static fn (BlockNode $kept, BlockNode $node, BlockNode $parent): BlockNode => $kept->setInnerBlocks([new BlockNode('core/heading'), $parent])];
+    }
+
+    public function testAWrapperKeptAfterTheTraversalCanTakeThePlaceOfItsNode(): void
+    {
+        $root = BlockNode::createRoot(self::GROUP);
+        $group = $root->getInnerBlocks()[0];
+        $a = $group->getInnerBlocks()[0];
+        $kept = null;
+        $visitor = $this->logger(leave: static function (BlockNode $block) use ($a, &$kept): null {
+            if ($block === $a) {
+                $kept = BlockNode::wrap($block, 'core/cover', [], '<section>', '</section>');
+            }
+
+            return null;
+        });
+        (new BlockTraverser($visitor))->traverse($root);
+        $this->assertInstanceOf(BlockNode::class, $kept);
+
+        $group->replaceInnerBlockAt(0, $kept);
+        $kept->appendInnerBlock(new BlockNode('core/heading', [], [], ['<h2>H</h2>']));
+
+        $this->assertSame($group, $kept->getParent());
+        $this->assertSame($kept, $a->getParent());
+        $this->assertCount(2, $kept->getInnerBlocks());
+        $this->assertSame(1, \substr_count((string) $root, '<p>A</p>'));
+
+        // Once in place the wrapper is a parent like any other: its node moves within it.
+        $kept->appendInnerBlock($a);
+
+        $this->assertSame($a, $kept->getInnerBlocks()[1]);
+        $this->assertSame(1, \substr_count((string) $root, '<p>A</p>'));
+    }
+
+    public function testAWrapperCanTakeOtherNodesBeforeItIsReturned(): void
+    {
+        $root = BlockNode::createRoot(self::GROUP);
+        $group = $root->getInnerBlocks()[0];
+        $visitor = $this->logger(leave: static fn (BlockNode $block): ?BlockNode => $block->getBlockName() === 'core/paragraph'
+            ? BlockNode::wrap($block, 'core/column')->prependInnerBlock(new BlockNode('core/heading', [], [], ['<h2>H</h2>']))
+            : null);
+
+        (new BlockTraverser($visitor))->traverse($root);
+
+        $column = $group->getInnerBlocks()[0];
+        $this->assertSame(['core/heading', 'core/paragraph'], \array_map(static fn (BlockNode $block): ?string => $block->getBlockName(), $column->getInnerBlocks()));
+        $this->assertSame($column, $column->getInnerBlocks()[1]->getParent());
+        $this->assertSame(2, \substr_count((string) $root, '<h2>H</h2>'));
+    }
+
     public function testANodeCanBeWrappedTwiceFromLeave(): void
     {
         $root = BlockNode::createRoot('<!-- wp:paragraph --><p>A</p><!-- /wp:paragraph -->');
