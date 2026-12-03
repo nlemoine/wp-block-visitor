@@ -25,13 +25,16 @@ use n5s\BlockVisitor\BlockNode;
 interface BlockVisitorInterface
 {
     /**
-     * Called once before this visitor's pass over the tree, with the root that is about to be
-     * traversed. The place to reset state kept between documents.
+     * Called once before this visitor's pass over the tree, with the node the traversal starts
+     * from: the root of the document, or the node `traverseChildren()` was given. The place to
+     * reset state kept between documents. The children of that node are not locked yet, so they
+     * can be changed here.
      */
     public function beforeTraverse(BlockNode $root): void;
 
     /**
-     * Called once after this visitor's pass over the tree, with the root as the pass left it.
+     * Called once after this visitor's pass over the tree, with the node it started from as the
+     * pass left it. Its children are no longer locked, so they can be changed here.
      * Also called when the pass ended with `Traversal::Stop`, not when a hook threw.
      */
     public function afterTraverse(BlockNode $root): void;

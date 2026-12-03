@@ -7,6 +7,7 @@ namespace n5s\BlockVisitor\Tests\Unit;
 use Closure;
 use n5s\BlockVisitor\BlockNode;
 use n5s\BlockVisitor\BlockTraverser;
+use n5s\BlockVisitor\Exception\InvalidArgumentException;
 use n5s\BlockVisitor\Exception\LogicException;
 use n5s\BlockVisitor\Tests\Support\RecordingVisitor;
 use n5s\BlockVisitor\Tests\TestCase;
@@ -597,7 +598,7 @@ HTML
         $inner = $this->logger(enter: static fn (BlockNode $block): ?Traversal => $block->getBlockName() === 'core/paragraph' ? Traversal::Stop : null);
         $outer = $this->logger(enter: static function (BlockNode $block) use ($inner): null {
             if ($block->getBlockName() === 'core/group') {
-                (new BlockTraverser($inner))->traverse($block);
+                (new BlockTraverser($inner))->traverseChildren($block);
             }
 
             return null;
@@ -1078,7 +1079,7 @@ HTML
         $wrapping = $this->logger(leave: static fn (BlockNode $block): BlockNode => BlockNode::wrap($block, 'core/column'));
         $visitor = $this->logger(leave: static function (BlockNode $block) use ($a, $wrapping): null {
             if ($block === $a) {
-                (new BlockTraverser($wrapping))->traverse(BlockNode::wrap($block, 'core/columns'));
+                (new BlockTraverser($wrapping))->traverseChildren(BlockNode::wrap($block, 'core/columns'));
             }
 
             return null;
@@ -1382,7 +1383,7 @@ HTML
         $inner = $this->logger(leave: static fn (BlockNode $block): ?Traversal => \str_contains($block->getInnerHTML(), '<p>A</p>') ? Traversal::Remove : null);
         $outer = $this->logger(enter: static function (BlockNode $block) use ($inner): null {
             if ($block->getBlockName() === 'core/group') {
-                (new BlockTraverser($inner))->traverse($block);
+                (new BlockTraverser($inner))->traverseChildren($block);
             }
 
             return null;
@@ -1824,6 +1825,90 @@ HTML
     }
 
     // ------------------------------------------------------------------
+    //  Where a traversal starts
+    // ------------------------------------------------------------------
+
+    public function testTraverseRefusesANodeThatIsNotARoot(): void
+    {
+        $visitor = $this->logger();
+        $block = BlockNode::createFromString(self::HEADING);
+
+        try {
+            (new BlockTraverser($visitor))->traverse($block);
+            $this->fail('A block was taken for a document.');
+        } catch (InvalidArgumentException $exception) {
+            $this->assertStringContainsString('traverse() takes a document root and block "core/heading" is not one', $exception->getMessage());
+        }
+
+        $this->assertSame([], $visitor->log);
+    }
+
+    public function testASingleBlockIsVisitedOnceMadeIntoARoot(): void
+    {
+        $visitor = $this->logger(leave: static fn (BlockNode $block): BlockNode => $block->setAttribute('level', 3));
+        $block = BlockNode::createFromString(self::HEADING);
+
+        $root = (new BlockTraverser($visitor))->traverse(BlockNode::createRoot([$block]));
+
+        $this->assertSame(['before @root', 'enter core/heading', 'leave core/heading', 'after @root'], $visitor->log);
+        $this->assertSame([$block], $root->getInnerBlocks());
+        $this->assertSame(3, $block->getAttribute('level'));
+    }
+
+    public function testTraverseChildrenVisitsTheInnerBlocksOfANodeAndNotTheNode(): void
+    {
+        $visitor = $this->logger();
+        $group = BlockNode::createFromString(self::GROUP);
+
+        $returned = (new BlockTraverser($visitor))->traverseChildren($group);
+
+        $this->assertSame($group, $returned);
+        $this->assertSame([
+            'before core/group',
+            'enter core/paragraph',
+            'leave core/paragraph',
+            'enter core/paragraph',
+            'leave core/paragraph',
+            'after core/group',
+        ], $visitor->log);
+    }
+
+    public function testTraverseChildrenAppliesWhatLeaveReturnsToTheNode(): void
+    {
+        $visitor = $this->logger(leave: static fn (BlockNode $block): ?Traversal => \str_contains($block->getInnerHTML(), '<p>A</p>') ? Traversal::Remove : null);
+        $root = BlockNode::createRoot(self::GROUP);
+        $group = $root->getInnerBlocks()[0];
+
+        (new BlockTraverser($visitor))->traverseChildren($group);
+
+        $this->assertCount(1, $group->getInnerBlocks());
+        $this->assertStringNotContainsString('<p>A</p>', (string) $root);
+        $this->assertStringContainsString('<p>B</p>', (string) $root);
+    }
+
+    public function testTheTopLevelBlocksCanBeChangedBeforeAndAfterAPass(): void
+    {
+        $visitor = new class extends AbstractBlockVisitor {
+            public function beforeTraverse(BlockNode $root): void
+            {
+                $root->prependInnerBlock(new BlockNode('core/first'));
+            }
+
+            public function afterTraverse(BlockNode $root): void
+            {
+                $root->appendInnerBlock(new BlockNode('core/last'));
+            }
+        };
+
+        $root = (new BlockTraverser($visitor))->traverse(self::HEADING);
+
+        $this->assertSame(
+            ['core/first', 'core/heading', 'core/last'],
+            \array_map(static fn (BlockNode $block): ?string => $block->getBlockName(), $root->getInnerBlocks()),
+        );
+    }
+
+    // ------------------------------------------------------------------
     //  Depth
     // ------------------------------------------------------------------
 
@@ -1873,7 +1958,7 @@ HTML
         $this->expectException(LogicException::class);
         $this->expectExceptionMessage('Cannot visit blocks nested more than 1000 levels deep');
 
-        (new BlockTraverser($visitor))->traverse($root);
+        (new BlockTraverser($visitor))->traverseChildren($root);
     }
 
     // ------------------------------------------------------------------

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace n5s\BlockVisitor;
 
+use n5s\BlockVisitor\Exception\InvalidArgumentException;
 use n5s\BlockVisitor\Exception\LogicException;
 use n5s\BlockVisitor\Visitor\BlockVisitorInterface;
 use n5s\BlockVisitor\Visitor\PrioritizedVisitorInterface;
@@ -14,9 +15,10 @@ use n5s\BlockVisitor\Visitor\Traversal;
  *
  * Each visitor gets its own full pass over the tree, in priority order then
  * registration order, so a visitor sees the result of the previous ones. A pass
- * is wrapped in `beforeTraverse()` and `afterTraverse()`, both given the root.
- * Within a pass, nodes are visited depth-first in document order: `enter()`
- * before the children, `leave()` after them. The root node itself is never visited.
+ * is wrapped in `beforeTraverse()` and `afterTraverse()`, both given the node the
+ * traversal started from. Within a pass, nodes are visited depth-first in document
+ * order: `enter()` before the children, `leave()` after them. The node the traversal
+ * started from is never visited itself.
  */
 final readonly class BlockTraverser
 {
@@ -39,23 +41,53 @@ final readonly class BlockTraverser
     }
 
     /**
-     * Traverses the tree and returns its (mutated) root.
+     * Traverses a document and returns its (mutated) root.
      *
-     * The root itself is never visited, only its descendants are. That holds for a
-     * node created by `BlockNode::createRoot()` as well as for any other node passed
-     * here. If a visitor throws, the tree is left in an undefined state: discard it.
+     * Every block of the document is visited. The root is not: it is not a block. Its children
+     * list is locked during each pass like any other, so a visitor changes the top-level blocks
+     * through what `leave()` returns, or directly from `beforeTraverse()` and `afterTraverse()`,
+     * where nothing is locked. If a visitor throws, the tree is left in an undefined state:
+     * discard it.
+     *
+     * @param string|BlockNode $root The markup of a document, or a root from `BlockNode::createRoot()`.
+     *
+     * @throws InvalidArgumentException When the node is not a root: it would not be visited itself.
+     * @throws LogicException When a visitor breaks the contract of `BlockVisitorInterface`, or
+     *                        when the blocks are nested deeper than `BlockNode::MAX_DEPTH`.
      */
     public function traverse(string|BlockNode $root): BlockNode
     {
         $root = $root instanceof BlockNode ? $root : BlockNode::createRoot($root);
-
-        foreach ($this->visitors as $visitor) {
-            $visitor->beforeTraverse($root);
-            $this->traverseChildren($root, $visitor, 1);
-            $visitor->afterTraverse($root);
+        if (!$root->isRoot()) {
+            // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+            throw new InvalidArgumentException(\sprintf(
+                'traverse() takes a document root and block "%s" is not one: it would not be visited itself. Give it to BlockNode::createRoot([$block]) when it has no parent, or call traverseChildren() to visit its inner blocks only.',
+                $root->getBlockName() ?? '(freeform)',
+            ));
+            // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
         }
 
-        return $root;
+        return $this->traverseChildren($root);
+    }
+
+    /**
+     * Traverses the inner blocks of a node, at every depth, and returns the node.
+     *
+     * The node itself is not visited: no hook is called for it, and it is what `beforeTraverse()`
+     * and `afterTraverse()` are given. This is `traverse()` for a part of a tree, a nested
+     * traversal started from a hook included.
+     *
+     * @throws LogicException For the same reasons as `traverse()`.
+     */
+    public function traverseChildren(BlockNode $parent): BlockNode
+    {
+        foreach ($this->visitors as $visitor) {
+            $visitor->beforeTraverse($parent);
+            $this->descend($parent, $visitor, 1);
+            $visitor->afterTraverse($parent);
+        }
+
+        return $parent;
     }
 
     /**
@@ -74,7 +106,7 @@ final readonly class BlockTraverser
      *
      * @throws LogicException When the children are nested deeper than `BlockNode::MAX_DEPTH`.
      */
-    private function traverseChildren(BlockNode $parent, BlockVisitorInterface $visitor, int $depth): bool
+    private function descend(BlockNode $parent, BlockVisitorInterface $visitor, int $depth): bool
     {
         if ($parent->getInnerBlocks() === []) {
             return false;
@@ -128,7 +160,7 @@ final readonly class BlockTraverser
                 $child = $result;
             }
 
-            if ($result !== Traversal::SkipChildren && $this->traverseChildren($child, $visitor, $depth + 1)) {
+            if ($result !== Traversal::SkipChildren && $this->descend($child, $visitor, $depth + 1)) {
                 return true;
             }
 
