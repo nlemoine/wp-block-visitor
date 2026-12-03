@@ -2102,6 +2102,45 @@ final class BlockNodeTest extends TestCase
         yield 'last child prepended' => ['prependInnerBlocks', 1];
     }
 
+    public function testAppendingChildrenOneByOneStaysLinear(): void
+    {
+        self::assertStaysLinear(static function (int $count): float {
+            $group = new BlockNode('core/group', [], [], ['<div class="wp-block-group"></div>']);
+            $nodes = \array_map(static fn (): BlockNode => new BlockNode('core/a'), \range(1, $count));
+
+            $start = \hrtime(true);
+            foreach ($nodes as $node) {
+                $group->appendInnerBlock($node);
+            }
+            $elapsed = (float) (\hrtime(true) - $start);
+
+            self::assertSame($nodes, $group->getInnerBlocks());
+            self::assertCount($count, \array_keys($group->getInnerContent(), null, true));
+            self::assertSame('</div>', $group->getInnerContent()[2 * $count]);
+
+            return $elapsed;
+        });
+    }
+
+    public function testRemovingChildrenFromTheLastOneDownStaysLinear(): void
+    {
+        self::assertStaysLinear(function (int $count): float {
+            $group = $this->wideGroup($count);
+            $first = $group->getInnerBlocks()[0];
+
+            $start = \hrtime(true);
+            for ($index = $count - 1; $index >= 1; $index--) {
+                $group->removeInnerBlockAt($index);
+            }
+            $elapsed = (float) (\hrtime(true) - $start);
+
+            $this->assertSame([$first], $group->getInnerBlocks());
+            $this->assertCount(1, \array_keys($group->getInnerContent(), null, true));
+
+            return $elapsed;
+        });
+    }
+
     public function testMovingManyChildrenToAnotherParentStaysLinear(): void
     {
         $time = function (int $count): float {

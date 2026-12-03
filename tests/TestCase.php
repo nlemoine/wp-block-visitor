@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace n5s\BlockVisitor\Tests;
 
+use Closure;
 use n5s\BlockVisitor\Tests\Support\AssertsHtml;
 use PHPUnit\Framework\TestCase as BaseTestCase;
 
@@ -19,5 +20,28 @@ abstract class TestCase extends BaseTestCase
     protected static function fixture(string $name): string
     {
         return \file_get_contents(self::fixturesPath() . '/' . $name);
+    }
+
+    /**
+     * Asserts that a run does not cost the square of its size.
+     *
+     * Each size is timed several times and the fastest run kept, which is the one the rest of
+     * the machine disturbed the least: a single timing fails on a busy machine.
+     *
+     * @param Closure(int): float $time Runs once at the given size and returns the time it took.
+     */
+    protected static function assertStaysLinear(Closure $time, int $small = 5000, int $large = 20000): void
+    {
+        $fastest = static function (int $size) use ($time): float {
+            $runs = [];
+            for ($run = 0; $run < 3; $run++) {
+                $runs[] = $time($size);
+            }
+
+            return \min($runs);
+        };
+
+        // Four times the size: linear is 4x, quadratic 16x. Leave room for noise.
+        self::assertLessThan(8 * $fastest($small), $fastest($large));
     }
 }

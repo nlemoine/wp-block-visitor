@@ -540,7 +540,7 @@ final class BlockNode implements Stringable
         }
 
         Placeholders::insert($this->innerContent, $index, \count($nodes), \count($this->innerBlocks), $separator);
-        \array_splice($this->innerBlocks, $index, 0, $nodes);
+        $this->spliceChildren($index, 0, $nodes);
 
         $this->adoptAll($nodes);
 
@@ -1391,6 +1391,21 @@ final class BlockNode implements Stringable
     {
         $this->assertUnlocked();
 
+        // One node, which is every move of a single block: looked up and cut out by the engine
+        // rather than in a pass over the children written here.
+        if (\count($nodes) === 1) {
+            $index = $this->indexOf($nodes[0]);
+            if ($index === null) {
+                return [];
+            }
+
+            Placeholders::replace($this->innerContent, $index, 0, \count($this->innerBlocks), '');
+            $this->spliceChildren($index, 1, []);
+            $this->detach($nodes[0]);
+
+            return [$index];
+        }
+
         $leaving = [];
         foreach ($nodes as $node) {
             $leaving[\spl_object_id($node)] = true;
@@ -1661,7 +1676,28 @@ final class BlockNode implements Stringable
         }
 
         Placeholders::replace($this->innerContent, $index, \count($replacements), \count($this->innerBlocks), $separator);
-        \array_splice($this->innerBlocks, $index, 1, $replacements);
+        $this->spliceChildren($index, 1, $replacements);
+    }
+
+    /**
+     * `array_splice()` on the children, without its cost at the end of a long list: it rebuilds
+     * the whole list even there, which made appending children one by one, or removing them
+     * from the last one down, quadratic.
+     *
+     * @param list<BlockNode> $nodes
+     */
+    private function spliceChildren(int $index, int $length, array $nodes): void
+    {
+        if ($index + $length !== \count($this->innerBlocks)) {
+            \array_splice($this->innerBlocks, $index, $length, $nodes);
+
+            return;
+        }
+
+        for ($i = 0; $i < $length; $i++) {
+            \array_pop($this->innerBlocks);
+        }
+        \array_push($this->innerBlocks, ...$nodes);
     }
 
     /**

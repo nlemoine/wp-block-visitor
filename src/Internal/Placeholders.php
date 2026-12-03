@@ -24,6 +24,11 @@ final class Placeholders
      */
     public const string SEPARATOR = "\n\n";
 
+    /**
+     * How many chunks can follow an edit for it to be made from the end of the list, see `splice()`.
+     */
+    private const int TAIL = 8;
+
     private function __construct()
     {
     }
@@ -43,8 +48,8 @@ final class Placeholders
      */
     public static function position(array $content, int $child, int $children): int
     {
-        // Scanning from the nearer end keeps appending and removing in reverse order linear
-        // on lists with many children, where scanning from the start is quadratic.
+        // Scanning from the nearer end, with edits made from the end too (see splice()), keeps
+        // appending and removing in reverse order linear on lists with many children.
         if ($child * 2 < $children) {
             $seen = -1;
             foreach ($content as $position => $chunk) {
@@ -164,7 +169,7 @@ final class Placeholders
             $run = self::run($count, $separator, false, true);
         }
 
-        \array_splice($content, $position, 0, $run);
+        self::splice($content, $position, 0, $run);
     }
 
     /**
@@ -191,7 +196,7 @@ final class Placeholders
         }
 
         $run = self::run($count, $separator, false, false);
-        \array_splice($content, $position, 1, $run);
+        self::splice($content, $position, 1, $run);
     }
 
     /**
@@ -309,20 +314,51 @@ final class Placeholders
      */
     public static function remove(array &$content, int $position): void
     {
-        \array_splice($content, $position, 1);
+        self::splice($content, $position, 1, []);
 
         $right = $content[$position] ?? null;
         $left = $position > 0 ? $content[$position - 1] : null;
 
         if (self::isSeparator($right) && \array_key_exists($position + 1, $content) && $content[$position + 1] === null) {
-            \array_splice($content, $position, 1);
+            self::splice($content, $position, 1, []);
 
             return;
         }
 
         if ($position >= 2 && self::isSeparator($left) && $content[$position - 2] === null) {
-            \array_splice($content, $position - 1, 1);
+            self::splice($content, $position - 1, 1, []);
         }
+    }
+
+    /**
+     * `array_splice()` on one child's placeholders, without its cost on a long list.
+     *
+     * `array_splice()` rebuilds the whole list, even to change its last entries, so editing a
+     * list child after child costs its length each time. Children are mostly added and removed
+     * at the end, where only the closing markup follows: there, the few chunks after the edit
+     * are popped and pushed back around it, which leaves the rest of the list alone.
+     *
+     * @param list<string|null> $content
+     * @param-out list<string|null> $content
+     * @param list<string|null> $run
+     */
+    private static function splice(array &$content, int $position, int $length, array $run): void
+    {
+        $tail = \count($content) - $position - $length;
+        if ($tail > self::TAIL) {
+            \array_splice($content, $position, $length, $run);
+
+            return;
+        }
+
+        $kept = [];
+        for ($i = 0; $i < $tail; $i++) {
+            $kept[] = \array_pop($content);
+        }
+        for ($i = 0; $i < $length; $i++) {
+            \array_pop($content);
+        }
+        \array_push($content, ...$run, ...\array_reverse($kept));
     }
 
     /**
