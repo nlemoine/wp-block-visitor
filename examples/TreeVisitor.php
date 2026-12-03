@@ -40,6 +40,16 @@ class TreeVisitor extends AbstractBlockVisitor implements Stringable
     {
     }
 
+    /**
+     * The tree drawn is the one of the last document traversed. Starting again here also drops
+     * the stack a traversal left half-built when a hook threw.
+     */
+    public function beforeTraverse(BlockNode $root): void
+    {
+        $this->output = [];
+        $this->isLastChildStack = [];
+    }
+
     public function enter(BlockNode $node): BlockNode|Traversal|null
     {
         // We need to manage the stack for all nodes to keep the tree structure correct for children.

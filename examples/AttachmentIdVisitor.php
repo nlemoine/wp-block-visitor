@@ -22,6 +22,10 @@ use n5s\BlockVisitor\Visitor\Traversal;
  *         $traverser->traverse($post->post_content);
  *     }
  *     $visitor->prime();
+ *
+ * The IDs add up from one traversal to the next on purpose, which is why nothing is reset in
+ * `beforeTraverse()`: the point is one `prime()` for the whole list. Use a new instance to
+ * start from an empty set.
  */
 class AttachmentIdVisitor extends AbstractBlockVisitor
 {

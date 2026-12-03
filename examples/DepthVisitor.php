@@ -11,6 +11,9 @@ use Stringable;
 
 /**
  * Read-only visitor listing every block with its depth.
+ *
+ * It describes one document: the list starts again with each traversal, so the same instance
+ * can be given to a traverser used on several.
  */
 class DepthVisitor extends AbstractBlockVisitor implements Stringable
 {
@@ -18,6 +21,11 @@ class DepthVisitor extends AbstractBlockVisitor implements Stringable
      * @var list<array{blockName: string, depth: int}>
      */
     private array $output = [];
+
+    public function beforeTraverse(BlockNode $root): void
+    {
+        $this->output = [];
+    }
 
     public function enter(BlockNode $block): BlockNode|Traversal|null
     {
