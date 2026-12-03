@@ -2748,6 +2748,13 @@ final class BlockNodeTest extends TestCase
 
             return $top;
         }, 'lists the same node in two places',];
+        yield 'node twice in one list' => [static function () use ($list): BlockNode {
+            $shared = new BlockNode('core/paragraph', [], [], ['<p>x</p>']);
+            $top = new BlockNode('core/group');
+            $list($top, $shared, $shared);
+
+            return $top;
+        }, 'lists the same node in two places',];
         yield 'node under itself' => [static function () use ($list): BlockNode {
             $node = new BlockNode('core/group');
             $list($node, $node);
