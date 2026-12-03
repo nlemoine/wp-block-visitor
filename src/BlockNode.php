@@ -196,27 +196,37 @@ final class BlockNode implements Stringable
     }
 
     /**
-     * Creates a node from the first named block found in the given markup.
+     * Creates a node from markup that holds one block.
      *
-     * Freeform content before the first block comment is skipped; markup without any
-     * block comment yields a freeform node.
+     * Whitespace around the block is ignored. Markup without any block comment is one freeform
+     * block and yields a freeform node. Anything more is a document: use `createRoot()`.
      *
-     * @throws InvalidArgumentException When the markup is empty.
+     * @throws InvalidArgumentException When the markup is blank, or holds more than one block,
+     *                                  text before or after a block included.
      */
     public static function createFromString(string $html): self
     {
-        $parsedBlocks = \trim($html) === '' ? [] : \parse_blocks($html);
-        if ($parsedBlocks === []) {
-            throw new InvalidArgumentException('No block found in the given markup.');
-        }
-
-        foreach ($parsedBlocks as $parsedBlock) {
-            if ($parsedBlock['blockName'] !== null) {
-                return self::create($parsedBlock);
+        $blocks = [];
+        foreach (\parse_blocks($html) as $parsedBlock) {
+            // The parser gives the whitespace around blocks as freeform blocks of their own.
+            if ($parsedBlock['blockName'] !== null || \trim($parsedBlock['innerHTML']) !== '') {
+                $blocks[] = $parsedBlock;
             }
         }
 
-        return self::create($parsedBlocks[0]);
+        if ($blocks === []) {
+            throw new InvalidArgumentException('No block found in the given markup.');
+        }
+        if (\count($blocks) > 1) {
+            // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+            throw new InvalidArgumentException(\sprintf(
+                'Expected one block in the given markup, found %d. Use BlockNode::createRoot() for a document.',
+                \count($blocks),
+            ));
+            // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+        }
+
+        return self::create($blocks[0]);
     }
 
     /**

@@ -1003,18 +1003,33 @@ final class BlockNodeTest extends TestCase
         $this->assertSame(['<div>', null, '</div>'], $node->getInnerContent());
     }
 
-    public function testCreateFromStringSkipsLeadingFreeformContent(): void
+    public function testCreateFromStringIgnoresTheWhitespaceAroundTheBlock(): void
     {
-        $node = BlockNode::createFromString("Intro text\n<!-- wp:paragraph -->\n<p>x</p>\n<!-- /wp:paragraph -->");
+        $node = BlockNode::createFromString("\n\n<!-- wp:paragraph -->\n<p>x</p>\n<!-- /wp:paragraph -->\n");
 
         $this->assertSame('core/paragraph', $node->getBlockName());
+        $this->assertSame("<!-- wp:paragraph -->\n<p>x</p>\n<!-- /wp:paragraph -->", (string) $node);
     }
 
-    public function testCreateFromStringReturnsTheFirstOfSeveralBlocks(): void
+    #[DataProvider('severalBlocksProvider')]
+    public function testCreateFromStringRejectsMarkupHoldingMoreThanOneBlock(string $markup, int $count): void
     {
-        $node = BlockNode::createFromString('<!-- wp:a /--><!-- wp:b /-->');
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage(\sprintf('Expected one block in the given markup, found %d. Use BlockNode::createRoot() for a document.', $count));
 
-        $this->assertSame('core/a', $node->getBlockName());
+        BlockNode::createFromString($markup);
+    }
+
+    /**
+     * @return \Iterator<string, array{string, int}>
+     */
+    public static function severalBlocksProvider(): \Iterator
+    {
+        yield 'two blocks' => ['<!-- wp:a /--><!-- wp:b /-->', 2];
+        yield 'two blocks apart' => ["<!-- wp:a /-->\n\n<!-- wp:b /-->", 2];
+        yield 'text before the block' => ["Intro text\n<!-- wp:paragraph -->\n<p>x</p>\n<!-- /wp:paragraph -->", 2];
+        yield 'text after the block' => ['<!-- wp:a /--> and more', 2];
+        yield 'three blocks' => ['<!-- wp:a /--><p>text</p><!-- wp:b /-->', 3];
     }
 
     public function testCreateFromStringWithoutBlockCommentYieldsAFreeformNode(): void
