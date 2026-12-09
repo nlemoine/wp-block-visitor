@@ -173,7 +173,7 @@ An attribute whose name is a number, such as `{"0":"a"}` in a delimiter, is stor
 
 Every child mutator keeps `innerContent` in sync: the HTML around the children is preserved, one placeholder per child is maintained, and parents are updated. A block appears at most once in the tree: inserting a node that is already a child of the same parent moves it, and listing the same node twice throws a `LogicException`. A root node cannot become a child: insert its inner blocks instead. A freeform node, the one without a name the parser builds for the text between blocks, cannot hold blocks: it has no delimiters to hold them in.
 
-On a wide parent, appending one block at a time and removing the last by position (`removeInnerBlockAt()`) cost the same whatever the size of the list; inserting or removing anywhere else one call at a time moves the rest of the list each time, and `removeInnerBlock()` searches for its node, so change many children in one call (`setInnerBlocks()`, or one mutator given the whole list).
+On a wide parent, appending one block at a time and removing or moving away the last one cost the same whatever the size of the list; inserting or removing anywhere else one call at a time moves the rest of the list each time, so change many children in one call (`setInnerBlocks()`, or one mutator given the whole list).
 
 A node without children has no placeholder to tell where its first blocks go. The child mutators decide from its content, by the first rule that applies:
 
