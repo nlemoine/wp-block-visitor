@@ -62,6 +62,7 @@ final class RoundTripTest extends TestCase
         '<!-- wp:Not-A-Name -->x<!-- /wp:Not-A-Name -->',
         '<!-- wp:quote --><!-- wp:paragraph -->mismatch<!-- /wp:quote -->',
     ];
+
     /**
      * @return Generator<string, array{string}>
      */
@@ -100,11 +101,16 @@ final class RoundTripTest extends TestCase
      * The fixtures are well-formed editor output. Generated documents add what they lack: deep
      * and uneven nesting, attributes of every shape, and broken delimiters. A failure names its
      * seed, which is all it takes to get the document back.
+     *
+     * A document without broken delimiters is also changed by a traversal: what comes out must
+     * read back as the same document, which no comparison with WordPress checks.
      */
     public function testGeneratedDocumentsRoundTripLikeWordPress(): void
     {
+        $wellFormed = 0;
         for ($seed = 1; $seed <= 300; $seed++) {
-            $document = $this->generatedDocument($seed);
+            $broken = false;
+            $document = $this->generatedDocument($seed, $broken);
             $parsed = \parse_blocks($document);
             $expected = \serialize_blocks($parsed);
             $root = BlockNode::createRoot($document);
@@ -118,7 +124,18 @@ final class RoundTripTest extends TestCase
             $this->assertSame($expected, (string) (new BlockTraverser(new RecordingVisitor()))->traverse($root), "seed {$seed}, after a traversal");
             $this->assertSame($expected, (string) \unserialize(\serialize($root)), "seed {$seed}, after serialize()");
             $this->assertSame($expected, (string) clone $root, "seed {$seed}, as a clone");
+
+            if ($broken) {
+                continue;
+            }
+            $wellFormed++;
+            $changed = (string) (new BlockTraverser(new RecordingVisitor(null, $this->addClass(...))))->traverse($document);
+            $this->assertNotSame($expected, $changed, "seed {$seed}, changed");
+            $this->assertSame($changed, (string) BlockNode::createRoot($changed), "seed {$seed}, changed and parsed again");
         }
+
+        // 82 of the 300 when this was written: enough for the check above to mean something.
+        $this->assertGreaterThanOrEqual(80, $wellFormed);
     }
 
     public function testEveryNodeIsVisitedOnce(): void
@@ -135,24 +152,29 @@ final class RoundTripTest extends TestCase
         $this->assertCount(\count($enters), $leaves);
     }
 
-    private function generatedDocument(int $seed): string
+    /**
+     * @param bool $broken Set to whether the document holds markup from `BROKEN`.
+     */
+    private function generatedDocument(int $seed, bool &$broken = false): string
     {
         $random = new Randomizer(new Mt19937($seed));
         $document = '';
         for ($blocks = $random->getInt(1, 5); $blocks > 0; $blocks--) {
-            $document .= self::generatedBlock($random, 0) . self::pick($random, self::GAPS);
+            $document .= self::generatedBlock($random, 0, $broken) . self::pick($random, self::GAPS);
         }
 
         return $document;
     }
 
-    private static function generatedBlock(Randomizer $random, int $depth): string
+    private static function generatedBlock(Randomizer $random, int $depth, bool &$broken): string
     {
         $name = self::pick($random, self::NAMES);
         $attrs = self::pick($random, self::ATTRS);
 
         $kind = $random->getInt(0, 11);
         if ($kind === 0) {
+            $broken = true;
+
             return self::pick($random, self::BROKEN);
         }
         if ($kind <= 2) {
@@ -161,10 +183,22 @@ final class RoundTripTest extends TestCase
 
         $inner = self::pick($random, self::CHUNKS);
         for ($children = $depth < 4 ? $random->getInt(0, 3) : 0; $children > 0; $children--) {
-            $inner .= self::generatedBlock($random, $depth + 1) . self::pick($random, self::CHUNKS);
+            $inner .= self::generatedBlock($random, $depth + 1, $broken) . self::pick($random, self::CHUNKS);
         }
 
         return "<!-- wp:{$name}{$attrs} -->{$inner}<!-- /wp:{$name} -->";
+    }
+
+    /**
+     * The change made to a well-formed document: a class on every block.
+     */
+    private function addClass(BlockNode $block): null
+    {
+        if (!$block->isFreeform()) {
+            $block->addClassName('is-changed');
+        }
+
+        return null;
     }
 
     /**
