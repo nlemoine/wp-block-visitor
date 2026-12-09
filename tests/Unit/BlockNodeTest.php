@@ -2998,6 +2998,27 @@ final class BlockNodeTest extends TestCase
         }, 'lists it inside its own subtree',];
     }
 
+    public function testUnserializeKeepsNoChunkAsAReference(): void
+    {
+        $payload = \serialize(new BlockNode('core/paragraph', ['x' => 'A'], [], ['B', 'C']));
+        // R:4 is the value of the attribute: both chunks are forged as PHP references to it.
+        $forged = \str_replace(['i:0;s:1:"B";', 'i:1;s:1:"C";'], ['i:0;R:4;', 'i:1;R:4;'], $payload);
+        $this->assertNotSame($payload, $forged);
+
+        $node = \unserialize($forged);
+        $this->assertInstanceOf(BlockNode::class, $node);
+        $this->assertSame(['A', 'A'], $node->getInnerContent());
+
+        $node->setAttribute('x', '<b>set as an attribute</b>');
+
+        $this->assertSame(['A', 'A'], $node->getInnerContent());
+
+        $node->wrapInnerContent('[', ']');
+
+        $this->assertSame(['[A', 'A]'], $node->getInnerContent());
+        $this->assertSame('<b>set as an attribute</b>', $node->getAttribute('x'));
+    }
+
     /**
      * @param array<string, mixed> $payload
      */

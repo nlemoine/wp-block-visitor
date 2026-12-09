@@ -1053,7 +1053,14 @@ final class BlockNode implements Stringable
         // The one place besides createRoot() where the root name is read: a root comes back as one.
         $this->blockName = $blockName === self::ROOT_BLOCK_NAME ? $blockName : $this->blockNameFrom($blockName);
         $this->assertChunks($innerContent);
-        $innerContent = \array_values($innerContent);
+        // Copied one by one: a forged payload can make a chunk a PHP reference to an attribute
+        // value or to another chunk, which array_values() keeps, and writing one would then
+        // rewrite the other.
+        $chunks = [];
+        foreach ($innerContent as $chunk) {
+            $chunks[] = $chunk;
+        }
+        $innerContent = $chunks;
         if (\count(\array_keys($innerContent, null, true)) !== \count($children)) {
             throw new InvalidArgumentException('Cannot unserialize a block node: its content does not hold one placeholder per inner block.');
         }
