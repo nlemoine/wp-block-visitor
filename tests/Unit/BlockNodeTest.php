@@ -1524,6 +1524,24 @@ final class BlockNodeTest extends TestCase
         $node->__toString();
     }
 
+    public function testAttributesThatEncodeToSomethingOtherThanAJsonObjectAreReported(): void
+    {
+        // WordPress encodes invalid UTF-8 again after dropping it, so the name "\xFF0" becomes
+        // "0", and the attributes a list.
+        $node = new BlockNode('core/group', ["\xFF0" => 'x'], [], ['<div></div>']);
+        $substitute = \ini_get('mbstring.substitute_character');
+        \ini_set('mbstring.substitute_character', 'none');
+
+        try {
+            $node->__toString();
+            $this->fail('The attributes were written into the delimiter.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('Cannot serialize the attributes of block "core/group"', $exception->getMessage());
+        } finally {
+            \ini_set('mbstring.substitute_character', (string) $substitute);
+        }
+    }
+
     // ------------------------------------------------------------------
     //  One parent per block, no cycles
     // ------------------------------------------------------------------

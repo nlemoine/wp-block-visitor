@@ -1145,7 +1145,8 @@ final class BlockNode implements Stringable
     /**
      * Serializes like `serialize_block()`, straight from the nodes.
      *
-     * @throws RuntimeException When the attributes of a block hold a value JSON cannot encode.
+     * @throws RuntimeException When the attributes of a block hold a value JSON cannot encode, or
+     *                          a name in invalid UTF-8 that leaves them encoded as a list.
      */
     public function __toString(): string
     {
@@ -1166,10 +1167,13 @@ final class BlockNode implements Stringable
             // The parser only reads a JSON object from the delimiter, and a list would encode as
             // `["a"]` and swallow the blocks that follow. Cast, it keeps its numeric keys: `{"0":"a"}`.
             $attributes = \serialize_block_attributes(\array_is_list($this->attrs) ? (object) $this->attrs : $this->attrs);
-            if ($attributes === '') {
+            // Empty when JSON cannot encode a value. A list when WordPress encodes again with the
+            // invalid UTF-8 dropped (`mbstring.substitute_character` set to `none`) and is left
+            // with names that are all numeric and in order.
+            if (!\str_starts_with($attributes, '{')) {
                 // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
                 throw new RuntimeException(\sprintf(
-                    'Cannot serialize the attributes of block "%s": they hold a value JSON cannot encode.',
+                    'Cannot serialize the attributes of block "%s": they hold a value JSON cannot encode, or a name in invalid UTF-8.',
                     $this->blockName,
                 ));
                 // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
