@@ -2757,6 +2757,50 @@ final class BlockNodeTest extends TestCase
         BlockNode::createRoot($nest(BlockNode::MAX_DEPTH + 1));
     }
 
+    /**
+     * @param Closure(int): BlockNode $build Builds a node holding that many levels of blocks, a root not counting as one.
+     */
+    #[DataProvider('depthEntryPointProvider')]
+    public function testEveryEntryPointAcceptsBlocksAsDeepAsTheLimitAndNoDeeper(Closure $build): void
+    {
+        $node = $build(BlockNode::MAX_DEPTH);
+
+        $levels = $node->isRoot() ? 0 : 1;
+        for ($bottom = $node; $bottom->getInnerBlocks() !== []; $bottom = $bottom->getInnerBlocks()[0]) {
+            $levels++;
+        }
+        $this->assertSame(BlockNode::MAX_DEPTH, $levels);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Blocks are nested more than 1000 levels deep.');
+
+        $build(BlockNode::MAX_DEPTH + 1);
+    }
+
+    /**
+     * @return \Iterator<string, array{Closure(int): BlockNode}>
+     */
+    public static function depthEntryPointProvider(): \Iterator
+    {
+        $markup = static fn (int $levels): string => \str_repeat('<!-- wp:group -->', $levels) . 'x' . \str_repeat('<!-- /wp:group -->', $levels);
+        $parsed = static function (int $levels): array {
+            $block = ['blockName' => 'core/group', 'innerContent' => ['x']];
+            for ($level = 1; $level < $levels; $level++) {
+                $block = ['blockName' => 'core/group', 'innerBlocks' => [$block], 'innerContent' => [null]];
+            }
+
+            return $block;
+        };
+
+        yield 'create()' => [static fn (int $levels): BlockNode => BlockNode::create($parsed($levels))];
+        yield 'createFromString()' => [static fn (int $levels): BlockNode => BlockNode::createFromString($markup($levels))];
+        yield 'createRoot() from markup' => [static fn (int $levels): BlockNode => BlockNode::createRoot($markup($levels))];
+        yield 'createRoot() from a list' => [static fn (int $levels): BlockNode => BlockNode::createRoot([$parsed($levels)])];
+        yield 'constructor' => [static fn (int $levels): BlockNode => new BlockNode('core/group', [], [$parsed($levels - 1)])];
+        // A mutator counts from the arrays of its list, as create() does from its array.
+        yield 'appendInnerBlocks(), the appended block' => [static fn (int $levels): BlockNode => (new BlockNode('core/group'))->appendInnerBlocks([$parsed($levels)])->getInnerBlocks()[0]];
+    }
+
     // ------------------------------------------------------------------
     //  Moving every child of a node onto itself
     // ------------------------------------------------------------------

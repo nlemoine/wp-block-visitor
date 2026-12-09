@@ -51,9 +51,12 @@ final readonly class BlockTraverser
      *
      * @param string|BlockNode $root The markup of a document, or a root from `BlockNode::createRoot()`.
      *
-     * @throws InvalidArgumentException When the node is not a root: it would not be visited itself.
+     * @throws InvalidArgumentException When the node is not a root, which would not be visited
+     *                                  itself, or when the markup nests blocks deeper than
+     *                                  `BlockNode::MAX_DEPTH` (see `BlockNode::createRoot()`).
      * @throws LogicException When a visitor breaks the contract of `BlockVisitorInterface`, or
-     *                        when the blocks are nested deeper than `BlockNode::MAX_DEPTH`.
+     *                        when a pass goes deeper than `BlockNode::MAX_DEPTH`: a tree
+     *                        assembled by hand that deep, or a visitor nesting without end.
      */
     public function traverse(string|BlockNode $root): BlockNode
     {
@@ -115,8 +118,9 @@ final readonly class BlockTraverser
         if ($depth > BlockNode::MAX_DEPTH) {
             // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
             throw new LogicException(\sprintf(
-                'Cannot visit blocks nested more than %d levels deep. A visitor that returns from enter() a new node holding a copy of the current one nests without end.',
+                'Cannot visit blocks nested more than %d levels deep in the pass of %s. Either the tree was assembled by hand deeper than that, or the visitor returns from enter() a new node holding a copy of the current one, which nests without end.',
                 BlockNode::MAX_DEPTH,
+                \get_debug_type($visitor),
             ));
             // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
         }

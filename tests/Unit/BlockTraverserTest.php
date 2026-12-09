@@ -2028,6 +2028,24 @@ HTML
         $this->assertSame($markup, (string) $root);
     }
 
+    public function testABlockAsDeepAsTheLimitIsWrittenToADocumentAndVisited(): void
+    {
+        $markup = \str_repeat('<!-- wp:group -->', BlockNode::MAX_DEPTH) . 'x' . \str_repeat('<!-- /wp:group -->', BlockNode::MAX_DEPTH);
+        $block = BlockNode::createFromString($markup);
+
+        $fromMarkup = $this->logger();
+        $root = (new BlockTraverser($fromMarkup))->traverse(BlockNode::createRoot((string) $block));
+
+        $this->assertSame($markup, (string) $root);
+        $this->assertCount(BlockNode::MAX_DEPTH, \array_keys($fromMarkup->log, 'leave core/group', true));
+
+        $asIs = $this->logger();
+        $root = (new BlockTraverser($asIs))->traverse(BlockNode::createRoot([$block]));
+
+        $this->assertSame($markup, (string) $root);
+        $this->assertCount(BlockNode::MAX_DEPTH, \array_keys($asIs->log, 'leave core/group', true));
+    }
+
     public function testAVisitorNestingWithoutEndIsStoppedAtTheLimit(): void
     {
         $root = BlockNode::createRoot(self::HEADING);
@@ -2037,7 +2055,7 @@ HTML
             (new BlockTraverser($visitor))->traverse($root);
             $this->fail('The traversal went past the limit.');
         } catch (LogicException $exception) {
-            $this->assertStringContainsString('Cannot visit blocks nested more than 1000 levels deep', $exception->getMessage());
+            $this->assertStringContainsString(\sprintf('Cannot visit blocks nested more than 1000 levels deep in the pass of %s', RecordingVisitor::class), $exception->getMessage());
         }
 
         $this->assertCount(BlockNode::MAX_DEPTH, \array_keys($visitor->log, 'enter core/heading', true));
@@ -2060,7 +2078,7 @@ HTML
         $visitor = $this->logger();
 
         $this->expectException(LogicException::class);
-        $this->expectExceptionMessage('Cannot visit blocks nested more than 1000 levels deep');
+        $this->expectExceptionMessage(\sprintf('Cannot visit blocks nested more than 1000 levels deep in the pass of %s', RecordingVisitor::class));
 
         (new BlockTraverser($visitor))->traverseChildren($root);
     }

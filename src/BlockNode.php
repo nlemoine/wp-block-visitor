@@ -64,13 +64,18 @@ final class BlockNode implements Stringable
     private const string BLOCK_NAME_PATTERN = '#^[a-z][a-z0-9_-]*(/[a-z][a-z0-9_-]*)?\z#';
 
     /**
-     * How deep the parsed arrays given to a node can nest blocks.
+     * How many levels of blocks a node built from parsed arrays can hold, itself included.
+     *
+     * A root is not a block and not a level: a document can nest its top-level blocks this
+     * deep, and a block it holds can be built on its own. The arrays of a list given to a
+     * mutator are the first level, as the array given to `create()` is.
      *
      * Building, copying, visiting and serializing a tree recurse once per level, and PHP ends a
      * recursion that outgrows its stack with a crash no caller can catch. A document nested
      * deeper than this is therefore refused when it is built, far below the depth where the
      * crash starts and far above what an editor writes. A tree assembled node by node is not
-     * checked when it is assembled; a traversal stops at the same depth.
+     * checked when it is assembled; a traversal stops this many levels below the node it
+     * started from.
      */
     public const int MAX_DEPTH = 1000;
 
@@ -149,21 +154,23 @@ final class BlockNode implements Stringable
 
         if ($innerBlocks !== []) {
             $this->assertNamed();
+            // A block is the first of the levels MAX_DEPTH counts; a root is not a block.
+            $depth = $this->isRoot() ? 1 : 2;
 
             // Only nodes passed as such can be listed twice or belong to another parent; the ones
             // built here from arrays are new, which is every node of a parsed document. Looking
             // for them is one walk for the whole document: the nodes below are built without
             // coming back here.
-            $given = self::givenNodes($innerBlocks);
+            $given = self::givenNodes($innerBlocks, $depth);
             if ($given !== []) {
-                $this->assertParsedBlocks($innerBlocks);
+                $this->assertParsedBlocks($innerBlocks, $depth);
                 $this->assertDistinct($given);
                 foreach ($given as $node) {
                     $this->assertAdoptable($node);
                 }
             }
 
-            $this->innerBlocks = $this->buildChildren($innerBlocks, 1);
+            $this->innerBlocks = $this->buildChildren($innerBlocks, $depth);
         }
 
         $this->innerContent = Placeholders::reconcile($this->innerContent, \count($this->innerBlocks), $this->isRoot());
@@ -1269,7 +1276,7 @@ final class BlockNode implements Stringable
      * depth, so adopting them cannot be refused halfway.
      *
      * @param array<mixed> $blocks
-     * @param int $depth Depth of the children below the node the arrays were given to.
+     * @param int $depth The level of these children as `MAX_DEPTH` counts them.
      * @return list<BlockNode>
      *
      * @throws InvalidArgumentException|LogicException
