@@ -135,6 +135,15 @@ final readonly class BlockTraverser
             $parent->unlockChildren();
         }
 
+        // Checked now rather than when leave() returns: a node returned for a block of this list
+        // and for a block deeper in a later sibling has no parent either time, and gets one from
+        // the deeper list, applied first.
+        foreach ($replacements as $index => $nodes) {
+            foreach ($nodes as $node) {
+                $this->assertNotHeldElsewhere($parent, $index, $node, $visitor, 'leave');
+            }
+        }
+
         try {
             $parent->applyReplacements($replacements);
         } catch (LogicException $exception) {
@@ -164,6 +173,7 @@ final readonly class BlockTraverser
 
             if ($result instanceof BlockNode && $result !== $child) {
                 $this->assertNotSibling($parent, $result, $this->hook($visitor, 'enter'));
+                $this->assertNotHeldElsewhere($parent, $index, $result, $visitor, 'enter');
                 $this->assertNotHolding($result, $child, $visitor);
                 $this->replaceUnlocked($parent, $index, $result, $visitor);
                 $child = $result;
@@ -280,6 +290,57 @@ final readonly class BlockTraverser
             $hook,
             $node->getBlockName() ?? '(freeform)',
             $parent->getBlockName() ?? '(freeform)',
+        ));
+        // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+    }
+
+    /**
+     * Rejects a returned node the tree being traversed already holds anywhere but below the
+     * current node. Putting it in place would take it from where it is without an error, which
+     * is what happens to a visitor returning one prepared node for several blocks: every block
+     * but the last would lose its replacement.
+     *
+     * Three kinds of nodes that have a parent are let through. A node below the current one,
+     * which is how a block is unwrapped. A node of another tree, which moves here. An ancestor of
+     * the current node, which the tree refuses in its own words: it would close a cycle.
+     *
+     * @param int $index Where the current node is in the parent.
+     *
+     * @throws LogicException
+     */
+    private function assertNotHeldElsewhere(BlockNode $parent, int $index, BlockNode $node, BlockVisitorInterface $visitor, string $hook): void
+    {
+        $holder = $node->getParent();
+        if (!$holder instanceof BlockNode) {
+            return;
+        }
+
+        // The current node itself, which leave() may return in a list.
+        $current = $parent->getInnerBlocks()[$index];
+        if ($node === $current) {
+            return;
+        }
+
+        $top = $holder;
+        for ($up = $holder; $up instanceof BlockNode; $up = $up->getParent()) {
+            if ($up === $current) {
+                return;
+            }
+            $top = $up;
+        }
+
+        for ($up = $parent; $up !== $top; $up = $up->getParent()) {
+            if (!$up instanceof BlockNode || $up === $node) {
+                return;
+            }
+        }
+
+        // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+        throw new LogicException(\sprintf(
+            '%s cannot return a node the tree already holds elsewhere ("%s" under "%s"): it would be taken from there. Return a copy or a new node instead, or remove it from its parent first.',
+            $this->hook($visitor, $hook),
+            $node->getBlockName() ?? '(freeform)',
+            $holder->getBlockName() ?? '(freeform)',
         ));
         // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
     }

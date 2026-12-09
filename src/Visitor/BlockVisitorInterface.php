@@ -13,6 +13,11 @@ use n5s\BlockVisitor\BlockNode;
  * Structural changes to the current node itself go through a return value: `leave()`
  * can replace, remove, expand or wrap it, `enter()` can only replace it.
  *
+ * A returned node is a new one, a copy, a block of another tree or a block from below
+ * the current node. A node the tree already holds anywhere else is rejected: returning
+ * it would move it, and the place it leaves would lose it without an error, which is
+ * what returning one prepared node for several blocks would do.
+ *
  * Ancestors and siblings must never be mutated from a visitor. The traverser enforces
  * the part that would break the pass: it rejects any change to the children list of an
  * ancestor, which is the list the siblings are in, as it rejects a returned node that is

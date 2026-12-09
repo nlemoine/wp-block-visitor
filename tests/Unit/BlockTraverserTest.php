@@ -811,22 +811,22 @@ HTML
     public function testAReturnedValueTheTreeRefusesNamesTheVisitorAndTheHook(string $hook): void
     {
         $root = BlockNode::createRoot(self::TWO_TOP_LEVEL);
-        $heading = $root->getInnerBlocks()[2];
-        $taken = static fn (BlockNode $block): ?BlockNode => \str_contains($block->getInnerHTML(), '<p>A</p>') ? $heading : null;
-        $visitor = $hook === 'enter' ? $this->logger(enter: $taken) : $this->logger(leave: $taken);
+        $document = BlockNode::createRoot(self::HEADING);
+        $returned = static fn (BlockNode $block): ?BlockNode => \str_contains($block->getInnerHTML(), '<p>A</p>') ? $document : null;
+        $visitor = $hook === 'enter' ? $this->logger(enter: $returned) : $this->logger(leave: $returned);
 
         try {
             (new BlockTraverser($visitor))->traverse($root);
-            $this->fail('A child of the locked grandparent should be refused');
+            $this->fail('A root should be refused as a child');
         } catch (LogicException $exception) {
             $this->assertStringStartsWith(
-                \sprintf('%s::%s() returned a value the tree refuses. Cannot move block "core/heading" out of "@root"', RecordingVisitor::class, $hook),
+                \sprintf('%s::%s() returned a value the tree refuses. Cannot add a root node to "core/group"', RecordingVisitor::class, $hook),
                 $exception->getMessage(),
             );
             $this->assertInstanceOf(LogicException::class, $exception->getPrevious());
         }
 
-        $this->assertSame($root, $heading->getParent());
+        $this->assertSame(self::HEADING, (string) $document);
         $this->assertSame(self::TWO_TOP_LEVEL, (string) $root);
     }
 
@@ -907,6 +907,133 @@ HTML
         $this->assertSame(self::GROUP, (string) $root);
     }
 
+    /**
+     * Without the refusal the node would move to the second block, and the first one would be
+     * removed without an error.
+     */
+    #[DataProvider('hookProvider')]
+    public function testOneNodeCannotBeReturnedForBlocksInDifferentLists(string $hook): void
+    {
+        $root = BlockNode::createRoot('<!-- wp:group --><div><!-- wp:acme/divider /--></div><!-- /wp:group --><!-- wp:column --><div><!-- wp:acme/divider /--></div><!-- /wp:column -->');
+        $separator = new BlockNode('core/separator');
+        $prepared = static fn (BlockNode $block): ?BlockNode => $block->getBlockName() === 'acme/divider' ? $separator : null;
+        $visitor = $hook === 'enter' ? $this->logger(enter: $prepared) : $this->logger(leave: $prepared);
+
+        try {
+            (new BlockTraverser($visitor))->traverse($root);
+            $this->fail('The group already holds the node.');
+        } catch (LogicException $exception) {
+            $this->assertSame(
+                \sprintf('%s::%s() cannot return a node the tree already holds elsewhere ("core/separator" under "core/group"): it would be taken from there. Return a copy or a new node instead, or remove it from its parent first.', RecordingVisitor::class, $hook),
+                $exception->getMessage(),
+            );
+        }
+
+        $this->assertSame('<!-- wp:group --><div><!-- wp:separator /--></div><!-- /wp:group --><!-- wp:column --><div><!-- wp:acme/divider /--></div><!-- /wp:column -->', (string) $root);
+    }
+
+    /**
+     * What `leave()` returned for a block is applied after the lists below its later siblings:
+     * the node has no parent either time it is returned, and has one when the first list is
+     * applied.
+     */
+    public function testOneNodeCannotBeReturnedFromLeaveForABlockAndForOneDeeperInALaterSibling(): void
+    {
+        $root = BlockNode::createRoot('<!-- wp:acme/divider /--><!-- wp:group --><div><!-- wp:acme/divider /--></div><!-- /wp:group -->');
+        $separator = new BlockNode('core/separator');
+        $visitor = $this->logger(leave: static fn (BlockNode $block): ?BlockNode => $block->getBlockName() === 'acme/divider' ? $separator : null);
+
+        try {
+            (new BlockTraverser($visitor))->traverse($root);
+            $this->fail('The group already holds the node.');
+        } catch (LogicException $exception) {
+            $this->assertStringContainsString('leave() cannot return a node the tree already holds elsewhere ("core/separator" under "core/group")', $exception->getMessage());
+        }
+
+        $this->assertSame('<!-- wp:acme/divider /--><!-- wp:group --><div><!-- wp:separator /--></div><!-- /wp:group -->', (string) $root);
+    }
+
+    /**
+     * The tree is the whole of it, not the part a traversal started from: the node would be
+     * taken from its place all the same.
+     */
+    public function testANodeTheTreeHoldsOutsideTheTraversedPartIsRefusedToo(): void
+    {
+        $root = BlockNode::createRoot(self::TWO_TOP_LEVEL);
+        $group = $root->getInnerBlocks()[0];
+        $heading = $root->getInnerBlocks()[2];
+        $visitor = $this->logger(leave: static fn (BlockNode $block): ?BlockNode => \str_contains($block->getInnerHTML(), '<p>A</p>') ? $heading : null);
+
+        try {
+            (new BlockTraverser($visitor))->traverseChildren($group);
+            $this->fail('The root already holds the node.');
+        } catch (LogicException $exception) {
+            $this->assertStringContainsString('leave() cannot return a node the tree already holds elsewhere ("core/heading" under "@root")', $exception->getMessage());
+        }
+
+        $this->assertSame(self::TWO_TOP_LEVEL, (string) $root);
+    }
+
+    /**
+     * Removed from its parent first, a block of the same tree is returned like a new one.
+     */
+    public function testANodeRemovedFromItsParentFirstCanBeReturned(): void
+    {
+        $root = BlockNode::createRoot('<!-- wp:group --><div><!-- wp:acme/slot /--></div><!-- /wp:group --><!-- wp:column --><div><!-- wp:heading --><h2>H</h2><!-- /wp:heading --></div><!-- /wp:column -->');
+        $column = $root->getInnerBlocks()[1];
+        $heading = $column->getInnerBlocks()[0];
+        $visitor = $this->logger(leave: static function (BlockNode $block) use ($column, $heading): ?BlockNode {
+            if ($block->getBlockName() !== 'acme/slot') {
+                return null;
+            }
+            $column->removeInnerBlock($heading);
+
+            return $heading;
+        });
+
+        (new BlockTraverser($visitor))->traverse($root);
+
+        $this->assertSame('<!-- wp:group --><div><!-- wp:heading --><h2>H</h2><!-- /wp:heading --></div><!-- /wp:group --><!-- wp:column --><div></div><!-- /wp:column -->', (string) $root);
+    }
+
+    /**
+     * A node deeper than a child of the current one: every parent up to the current node is
+     * looked at.
+     */
+    #[DataProvider('hookProvider')]
+    public function testANodeBelowTheCurrentOneCanBeReturnedInItsPlace(string $hook): void
+    {
+        $root = BlockNode::createRoot(self::NESTED);
+        $group = $root->getInnerBlocks()[0];
+        $column = $group->getInnerBlocks()[0]->getInnerBlocks()[0];
+        $deep = static fn (BlockNode $block): ?BlockNode => $block === $group ? $column : null;
+        $visitor = $hook === 'enter' ? $this->logger(enter: $deep) : $this->logger(leave: $deep);
+
+        (new BlockTraverser($visitor))->traverse($root);
+
+        $this->assertSame([$column], $root->getInnerBlocks());
+        $this->assertSame($root, $column->getParent());
+        $this->assertNull($group->getParent());
+        $this->assertSame('<!-- wp:column --><div class="wp-block-column"><!-- wp:paragraph --><p>P</p><!-- /wp:paragraph --></div><!-- /wp:column -->', (string) $root);
+    }
+
+    public function testLeaveReturningANodeOfAnotherTreeMovesItHere(): void
+    {
+        $other = BlockNode::createRoot(self::NESTED);
+        $columns = $other->getInnerBlocks()[0]->getInnerBlocks()[0];
+        $column = $columns->getInnerBlocks()[0];
+        $root = BlockNode::createRoot(self::GROUP);
+        $group = $root->getInnerBlocks()[0];
+        $visitor = $this->logger(leave: static fn (BlockNode $block): ?BlockNode => \str_contains($block->getInnerHTML(), '<p>A</p>') ? $column : null);
+
+        (new BlockTraverser($visitor))->traverse($root);
+
+        $this->assertSame($column, $group->getInnerBlocks()[0]);
+        $this->assertSame($group, $column->getParent());
+        $this->assertSame([], $columns->getInnerBlocks());
+        $this->assertSame('<!-- wp:group --><div class="wp-block-group"><!-- wp:columns --><div class="wp-block-columns"></div><!-- /wp:columns --></div><!-- /wp:group -->', (string) $other);
+    }
+
     public function testRemovingEveryChildOfAWideParentStaysLinear(): void
     {
         $visitor = $this->logger(leave: static fn (BlockNode $block): ?Traversal => $block->getBlockName() === 'core/paragraph' ? Traversal::Remove : null);
@@ -983,7 +1110,7 @@ HTML
             (new BlockTraverser($visitor))->traverse($root);
             $this->fail('Taking a child from a locked ancestor should be rejected');
         } catch (LogicException $exception) {
-            $this->assertStringContainsString('while a visitor is visiting', $exception->getMessage());
+            $this->assertStringContainsString('leave() cannot return a node the tree already holds elsewhere ("core/heading" under "@root")', $exception->getMessage());
         }
 
         $this->assertSame('<p>A</p>', \trim($group->getInnerBlocks()[0]->getInnerHTML()));
@@ -1772,7 +1899,7 @@ HTML
             (new BlockTraverser($visitor))->traverse($root);
             $this->fail('Taking a child from the locked grandparent should be rejected');
         } catch (LogicException $exception) {
-            $this->assertStringContainsString('Cannot move block "core/heading" out of "@root" while a visitor is visiting its children', $exception->getMessage());
+            $this->assertStringContainsString('enter() cannot return a node the tree already holds elsewhere ("core/heading" under "@root")', $exception->getMessage());
         }
 
         $this->assertSame($children, $group->getInnerBlocks());
