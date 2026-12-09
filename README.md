@@ -2,8 +2,8 @@
 
 Traverse and transform WordPress block trees with visitors. Parse post content once, walk every block depth-first, extract data or rewrite blocks in place, then serialize back to block markup. Untouched blocks are written back the way `serialize_blocks()` writes them, so a no-op traversal leaves content saved by the editor unchanged.
 
-> [!WARNING]
-> 🚧 Work in progress. The API may change without notice.
+> [!NOTE]
+> The API is stable. Until 1.0, a breaking change would be a detail and would come with a new minor version, which a `^0.1` constraint does not pick up.
 
 ## Install
 
