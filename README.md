@@ -11,7 +11,7 @@ Traverse and transform WordPress block trees with visitors. Parse post content o
 composer require n5s/wp-block-visitor
 ```
 
-Requires PHP 8.3+ and WordPress 6.5+, loaded: the block functions (`parse_blocks`, `serialize_block_attributes`) and the HTML API (`WP_HTML_Tag_Processor`, with the token methods added in 6.5). The tests run against the latest WordPress only.
+Requires PHP 8.3+ and WordPress 6.9+, loaded: the block functions (`parse_blocks`, `serialize_block_attributes`) and the HTML API (`WP_HTML_Tag_Processor`). The tests run against the latest WordPress only.
 
 ## Usage
 
