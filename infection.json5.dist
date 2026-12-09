@@ -25,11 +25,17 @@
     mutators: {
         "@default": true,
     },
-    // Baseline measured on 2026-09-11 with --with-uncovered: 459 mutants,
-    // 416 killed, 37 escaped, 1 uncovered (MSI 91%, covered MSI 91%).
-    // The escaped set is dominated by placeholderPosition()'s scan-direction branch: both
-    // directions return the same position, so no behavioural test can tell them apart.
+    // Baseline measured on 2026-12-09 with --with-uncovered, PHP 8.4: 1176
+    // mutants, 1105 killed, 12 timed out, 56 escaped, 3 uncovered (MSI 94.98%,
+    // covered MSI 95.23%). The escaped ones change no result a caller can see:
+    // checks another check already makes (depth, duplicates, adoptability),
+    // array_values() on lists that are lists already, the scan direction of
+    // Placeholders::position(), and paths that only save work. Two are the
+    // code 0 of the exception BlockTraverser rethrows, left unpinned.
+    // On a loaded machine, as this one was, the linearity tests fail now and
+    // then, which kills mutants they should not: a run on an idle machine can
+    // score a little lower.
     // Ratchet both up as the killable ones get killed.
-    minMsi: 88,
-    minCoveredMsi: 89,
+    minMsi: 93,
+    minCoveredMsi: 94,
 }
