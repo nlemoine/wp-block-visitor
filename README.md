@@ -1,5 +1,11 @@
 # wp-block-visitor
 
+[![Latest Version](https://img.shields.io/github/release/nlemoine/wp-block-visitor.svg?style=flat-square)](https://github.com/nlemoine/wp-block-visitor/releases)
+[![Software License](https://img.shields.io/badge/license-MIT-brightgreen.svg?style=flat-square)](https://github.com/nlemoine/wp-block-visitor/blob/0.x/LICENSE)
+[![Build Status](https://img.shields.io/github/actions/workflow/status/nlemoine/wp-block-visitor/qa.yml?style=flat-square&branch=0.x)](https://github.com/nlemoine/wp-block-visitor/actions/workflows/qa.yml?query=branch%3A0.x++)
+[![Code Coverage](https://img.shields.io/codecov/c/github/nlemoine/wp-block-visitor/0.x?style=flat-square)](https://app.codecov.io/gh/nlemoine/wp-block-visitor/)
+[![Total Downloads](https://img.shields.io/packagist/dt/n5s/wp-block-visitor.svg?style=flat-square)](https://packagist.org/packages/n5s/wp-block-visitor/stats)
+
 Traverse and transform WordPress block trees with visitors. Parse post content once, walk every block depth-first, extract data or rewrite blocks in place, then serialize back to block markup. Untouched blocks are written back the way `serialize_blocks()` writes them, so a no-op traversal leaves content saved by the editor unchanged.
 
 > [!NOTE]
