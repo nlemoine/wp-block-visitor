@@ -2247,9 +2247,9 @@ final class BlockNodeTest extends TestCase
         self::assertStaysLinear(static function (int $count): float {
             $node = new BlockNode('core/group', [], \array_map(static fn (): BlockNode => new BlockNode('core/a'), \range(1, $count)));
 
-            $start = \hrtime(true);
+            $start = self::cpuTime();
             $node->applyReplacements(\array_fill(0, $count, []));
-            $elapsed = (float) (\hrtime(true) - $start);
+            $elapsed = self::cpuTime() - $start;
 
             self::assertSame([], $node->getInnerBlocks());
 
@@ -2641,11 +2641,11 @@ final class BlockNodeTest extends TestCase
             $group = new BlockNode('core/group', [], [], ['<div class="wp-block-group"></div>']);
             $nodes = \array_map(static fn (): BlockNode => new BlockNode('core/a'), \range(1, $count));
 
-            $start = \hrtime(true);
+            $start = self::cpuTime();
             foreach ($nodes as $node) {
                 $group->appendInnerBlock($node);
             }
-            $elapsed = (float) (\hrtime(true) - $start);
+            $elapsed = self::cpuTime() - $start;
 
             self::assertSame($nodes, $group->getInnerBlocks());
             self::assertCount($count, \array_keys($group->getInnerContent(), null, true));
@@ -2661,11 +2661,11 @@ final class BlockNodeTest extends TestCase
             $group = $this->wideGroup($count);
             $first = $group->getInnerBlocks()[0];
 
-            $start = \hrtime(true);
+            $start = self::cpuTime();
             for ($index = $count - 1; $index >= 1; $index--) {
                 $group->removeInnerBlockAt($index);
             }
-            $elapsed = (float) (\hrtime(true) - $start);
+            $elapsed = self::cpuTime() - $start;
 
             $this->assertSame([$first], $group->getInnerBlocks());
             $this->assertCount(1, \array_keys($group->getInnerContent(), null, true));
@@ -2680,9 +2680,9 @@ final class BlockNodeTest extends TestCase
             $from = $this->wideGroup($count);
             $to = new BlockNode('core/group', [], [], ['<div></div>']);
 
-            $start = \hrtime(true);
+            $start = self::cpuTime();
             $to->setInnerBlocks($from->getInnerBlocks());
-            $elapsed = (float) (\hrtime(true) - $start);
+            $elapsed = self::cpuTime() - $start;
 
             $this->assertSame([], $from->getInnerBlocks());
             $this->assertCount($count, $to->getInnerBlocks());

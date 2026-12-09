@@ -902,9 +902,9 @@ HTML
         self::assertStaysLinear(static function (int $count) use ($visitor): float {
             $root = BlockNode::createRoot('<!-- wp:group --><div>' . \str_repeat("<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->\n\n", $count) . '</div><!-- /wp:group -->');
 
-            $start = \hrtime(true);
+            $start = self::cpuTime();
             (new BlockTraverser($visitor))->traverse($root);
-            $elapsed = (float) (\hrtime(true) - $start);
+            $elapsed = self::cpuTime() - $start;
 
             self::assertSame([], $root->getInnerBlocks()[0]->getInnerBlocks());
 
@@ -2241,9 +2241,9 @@ HTML
             'innerContent' => ['<div class="wp-block-group">', '</div>'],
         ]));
 
-        $start = \hrtime(true);
+        $start = self::cpuTime();
         (new BlockTraverser($visitor))->traverse($root);
-        $elapsed = (float) (\hrtime(true) - $start);
+        $elapsed = self::cpuTime() - $start;
 
         if ($check instanceof Closure) {
             $check($root);
