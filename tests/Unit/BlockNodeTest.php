@@ -2440,8 +2440,13 @@ final class BlockNodeTest extends TestCase
         $target = new BlockNode('core/group', [], [], ['<div></div>']);
 
         try {
-            // A block without inner blocks comes first: the check goes on to the blocks after it.
-            $target->appendInnerBlocks([['blockName' => 'core/separator'], ['blockName' => 'core/quote', 'innerBlocks' => [$paragraph]], $invalid]);
+            // A node and an array without inner blocks come first: the check goes on past them.
+            $target->appendInnerBlocks([
+                new BlockNode('core/spacer'),
+                ['blockName' => 'core/separator'],
+                ['blockName' => 'core/quote', 'innerBlocks' => [$paragraph]],
+                $invalid,
+            ]);
             $this->fail('The invalid array should be rejected');
         } catch (\Throwable $caught) {
             $this->assertInstanceOf($exception, $caught);
