@@ -2674,6 +2674,45 @@ final class BlockNodeTest extends TestCase
         });
     }
 
+    public function testRemovingChildrenByIdentityFromTheLastOneDownStaysLinear(): void
+    {
+        self::assertStaysLinear(function (int $count): float {
+            $group = $this->wideGroup($count);
+            $children = $group->getInnerBlocks();
+
+            $start = self::cpuTime();
+            for ($index = $count - 1; $index >= 1; $index--) {
+                $group->removeInnerBlock($children[$index]);
+            }
+            $elapsed = self::cpuTime() - $start;
+
+            $this->assertSame([$children[0]], $group->getInnerBlocks());
+            $this->assertCount(1, \array_keys($group->getInnerContent(), null, true));
+
+            return $elapsed;
+        });
+    }
+
+    public function testMovingChildrenOneByOneFromTheLastOneDownStaysLinear(): void
+    {
+        self::assertStaysLinear(function (int $count): float {
+            $from = $this->wideGroup($count);
+            $children = $from->getInnerBlocks();
+            $to = new BlockNode('core/group', [], [], ['<div></div>']);
+
+            $start = self::cpuTime();
+            for ($index = $count - 1; $index >= 0; $index--) {
+                $to->appendInnerBlock($children[$index]);
+            }
+            $elapsed = self::cpuTime() - $start;
+
+            $this->assertSame([], $from->getInnerBlocks());
+            $this->assertSame(\array_reverse($children), $to->getInnerBlocks());
+
+            return $elapsed;
+        });
+    }
+
     public function testMovingManyChildrenToAnotherParentStaysLinear(): void
     {
         self::assertStaysLinear(function (int $count): float {

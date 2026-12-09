@@ -419,6 +419,13 @@ final class BlockNode implements Stringable
      */
     public function indexOf(BlockNode $child): ?int
     {
+        // The last child first: taking children from the end, by identity or to another parent,
+        // then costs one step each whatever the size of the list.
+        $last = \array_key_last($this->innerBlocks);
+        if ($last !== null && $this->innerBlocks[$last] === $child) {
+            return $last;
+        }
+
         $index = \array_search($child, $this->innerBlocks, true);
 
         return $index === false ? null : $index;
