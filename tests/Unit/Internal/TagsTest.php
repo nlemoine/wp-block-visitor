@@ -53,6 +53,7 @@ final class TagsTest extends TestCase
             '</div>',
         );
         yield 'paragraph with text' => $inside('<p>x', '</p>');
+        yield 'a div holding only a void element is not empty' => $inside("<div><br>\n", '</div>');
         yield 'closer inside a comment does not count' => $inside('<!-- </div> --><div>', '</div>');
         yield 'self-closing flag on a div is ignored, so the div is the empty one' => $inside('<div class="o"><div class="i"/>', '</div></div>');
         yield 'self-closing flag inside svg closes the tag' => $inside('<div><svg><g/></svg>', '</div>');
