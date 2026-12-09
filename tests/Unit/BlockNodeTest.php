@@ -1400,6 +1400,27 @@ final class BlockNodeTest extends TestCase
         $this->assertSame([0 => 'a'], $root->getInnerBlocks()[0]->getAttributes());
     }
 
+    public function testNumericAttributeNamesAreTakenAsTheIntegerKeysTheyAre(): void
+    {
+        $node = BlockNode::createFromString('<!-- wp:paragraph {"0":"a","1":"b"} /-->');
+
+        foreach ($node->getAttributes() as $name => $value) {
+            $node->setAttribute($name, \strtoupper((string) $value));
+        }
+        $this->assertSame([0 => 'A', 1 => 'B'], $node->getAttributes());
+
+        $this->assertTrue($node->hasAttribute(1));
+        $this->assertSame('B', $node->getAttribute(1));
+        $node->renameAttribute(1, 2);
+        $this->assertSame([0 => 'A', 2 => 'B'], $node->getAttributes());
+        $node->renameAttribute(2, 'b');
+        $this->assertSame([0 => 'A', 'b' => 'B'], $node->getAttributes());
+
+        $node->removeAttributes(\array_keys($node->getAttributes()));
+        $this->assertSame([], $node->getAttributes());
+        $this->assertSame('<!-- wp:paragraph /-->', (string) $node);
+    }
+
     public function testAttributesStayAMapWhenAnotherKeyIsPresent(): void
     {
         $node = new BlockNode('core/paragraph', ['className' => 'x']);

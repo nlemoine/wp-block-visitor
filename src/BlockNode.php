@@ -851,6 +851,9 @@ final class BlockNode implements Stringable
     // -------------------------------------------------------------------------
 
     /**
+     * A numeric attribute name, such as the `0` of `{"0":"a"}`, comes back as an integer key,
+     * which is how PHP stores it: the attribute methods take it as such.
+     *
      * @return array<string, mixed>
      */
     public function getAttributes(): array
@@ -858,12 +861,12 @@ final class BlockNode implements Stringable
         return $this->attrs;
     }
 
-    public function getAttribute(string $attribute): mixed
+    public function getAttribute(int|string $attribute): mixed
     {
         return $this->attrs[$attribute] ?? null;
     }
 
-    public function hasAttribute(string $attribute): bool
+    public function hasAttribute(int|string $attribute): bool
     {
         return \array_key_exists($attribute, $this->attrs);
     }
@@ -878,14 +881,15 @@ final class BlockNode implements Stringable
         return $this;
     }
 
-    public function setAttribute(string $attribute, mixed $value): self
+    public function setAttribute(int|string $attribute, mixed $value): self
     {
-        $this->attrs[$attribute] = $value;
+        // The same key either way: PHP stores a numeric string name as an integer.
+        $this->attrs[(string) $attribute] = $value;
 
         return $this;
     }
 
-    public function removeAttribute(string $attribute): self
+    public function removeAttribute(int|string $attribute): self
     {
         unset($this->attrs[$attribute]);
 
@@ -893,7 +897,7 @@ final class BlockNode implements Stringable
     }
 
     /**
-     * @param list<string> $attributes
+     * @param list<int|string> $attributes
      */
     public function removeAttributes(array $attributes): self
     {
@@ -904,7 +908,7 @@ final class BlockNode implements Stringable
         return $this;
     }
 
-    public function renameAttribute(string $from, string $to): self
+    public function renameAttribute(int|string $from, int|string $to): self
     {
         if ($from === $to || !$this->hasAttribute($from)) {
             return $this;
