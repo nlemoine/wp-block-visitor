@@ -116,7 +116,7 @@ final class BlockNode implements Stringable
      * @param string|null $blockName Null for a freeform node. A name without a namespace is
      *                               stored as the parser reads it back, in `core`.
      * @param array<string, mixed> $attrs
-     * @param list<array<string, mixed>|BlockNode> $innerBlocks
+     * @param array<array<string, mixed>|BlockNode> $innerBlocks
      * @param list<string|null> $innerContent
      *
      * @throws InvalidArgumentException When the name would not survive serialization or is the
@@ -253,7 +253,7 @@ final class BlockNode implements Stringable
      *
      * This is the only way to get a root: the root name is refused everywhere else.
      *
-     * @param string|list<array<string, mixed>|BlockNode> $blocks The markup of a document, or its
+     * @param string|array<array<string, mixed>|BlockNode> $blocks The markup of a document, or its
      *                                                            top-level blocks as nodes or
      *                                                            `parse_blocks()` arrays.
      *
@@ -652,7 +652,7 @@ final class BlockNode implements Stringable
     }
 
     /**
-     * @param list<array<string, mixed>|BlockNode> $blocks
+     * @param array<array<string, mixed>|BlockNode> $blocks
      *
      * @throws InvalidArgumentException When a parsed array is one the constructor rejects.
      * @throws LogicException For the same reasons as `insertInnerBlockAt()`.
@@ -681,7 +681,7 @@ final class BlockNode implements Stringable
     }
 
     /**
-     * @param list<array<string, mixed>|BlockNode> $blocks
+     * @param array<array<string, mixed>|BlockNode> $blocks
      *
      * @throws InvalidArgumentException When a parsed array is one the constructor rejects.
      * @throws LogicException For the same reasons as `insertInnerBlockAt()`.
@@ -705,7 +705,7 @@ final class BlockNode implements Stringable
      * Otherwise the content before the first placeholder and after the last one is
      * kept and everything in between is replaced by one placeholder per new child.
      *
-     * @param list<array<string, mixed>|BlockNode> $innerBlocks
+     * @param array<array<string, mixed>|BlockNode> $innerBlocks
      *
      * @throws InvalidArgumentException When a parsed array is one the constructor rejects.
      * @throws LogicException When a visitor is visiting the children, when this node is freeform
@@ -1230,7 +1230,7 @@ final class BlockNode implements Stringable
      * array and every node is checked before any array is built: a refusal coming later would
      * otherwise leave a node moved into one that is thrown away.
      *
-     * @param list<array<string, mixed>|BlockNode> $blocks
+     * @param array<array<string, mixed>|BlockNode> $blocks
      * @return list<BlockNode>
      */
     private function toNodes(array $blocks): array
@@ -1262,7 +1262,7 @@ final class BlockNode implements Stringable
      * building the arrays takes the nested ones out first, and the children left would no longer
      * be every child the node had.
      *
-     * @param list<array<string, mixed>|BlockNode> $blocks
+     * @param array<array<string, mixed>|BlockNode> $blocks
      *
      * @throws InvalidArgumentException When the arrays nest blocks deeper than `MAX_DEPTH`.
      */
