@@ -138,6 +138,54 @@ final class PlaceholdersTest extends TestCase
         $this->assertSame(['<div>', null, '<hr>', '</div>'], $content);
     }
 
+    /**
+     * @param list<string|null> $content
+     * @param list<string|null> $expected
+     */
+    #[DataProvider('removeProvider')]
+    public function testRemoveDropsOneSeparatorWithThePlaceholder(array $content, int $position, array $expected): void
+    {
+        Placeholders::remove($content, $position);
+
+        $this->assertSame($expected, $content);
+    }
+
+    /**
+     * Lists without wrapper markup, where a placeholder sits at either end.
+     *
+     * @return \Iterator<string, array{list<string|null>, int, list<string|null>}>
+     */
+    public static function removeProvider(): \Iterator
+    {
+        yield 'the first, at position 0' => [[null, "\n\n", null], 0, [null]];
+        yield 'the last, before a trailing separator' => [[null, "\n\n", null, "\n\n"], 2, [null, "\n\n"]];
+        yield 'the last, at the end' => [[null, "\n", null], 2, [null]];
+    }
+
+    /**
+     * Literal results for the lists the comparison with `replace()` below does not generate:
+     * without wrapper markup, a placeholder sits at either end.
+     *
+     * @param list<string|null> $content
+     * @param array<int, int> $counts
+     * @param list<string|null> $expected
+     */
+    #[DataProvider('replaceManyProvider')]
+    public function testReplaceManyOnAListWithoutWrapperMarkup(array $content, array $counts, array $expected): void
+    {
+        $this->assertSame($expected, Placeholders::replaceMany($content, $counts, \count(\array_keys($content, null, true)), false));
+    }
+
+    /**
+     * @return \Iterator<string, array{list<string|null>, array<int, int>, list<string|null>}>
+     */
+    public static function replaceManyProvider(): \Iterator
+    {
+        yield 'remove the last' => [[null, "\n\n", null], [1 => 0], [null]];
+        yield 'remove the first' => [[null, "\n\n", null], [0 => 0], [null]];
+        yield 'expand the first with the separator of the list' => [[null, "\n", null], [0 => 2], [null, "\n", null, "\n", null]];
+    }
+
     public function testRespanKeepsTheContentAroundTheChildren(): void
     {
         $content = ['<div>', null, '<hr>', null, '</div>'];
@@ -167,6 +215,7 @@ final class PlaceholdersTest extends TestCase
         yield 'missing after the last' => [['<div>', null, '</div>'], 3, ['<div>', null, "\n\n", null, "\n\n", null, '</div>']];
         yield 'none between wrapper chunks' => [['<div>', '</div>'], 1, ['<div>', null, '</div>']];
         yield 'none after a single chunk' => [['<p>Intro</p>'], 2, ['<p>Intro</p>', null, "\n\n", null]];
+        yield 'missing before several chunks' => [[null, '<hr>', '</div>'], 2, [null, "\n\n", null, '<hr>', '</div>']];
     }
 
     /**

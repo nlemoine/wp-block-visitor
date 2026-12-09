@@ -58,6 +58,10 @@ final class TagsTest extends TestCase
         yield 'self-closing flag inside svg closes the tag' => $inside('<div><svg><g/></svg>', '</div>');
         yield 'self-closing svg does not open foreign content' => $inside('<div><svg/><div class="i"/>', '</div></div>');
         yield 'a div after a closed svg is an HTML element again' => $inside('<div><svg><g/></svg><div class="i"/>', '</div></div>');
+        yield 'a self-closed div inside svg opens nothing' => $inside('<div><svg><div/></div></svg>', '</div>');
+        yield 'a self-closed div inside math opens nothing' => $inside('<div><math><div/></div></math>', '</div>');
+        yield 'a closed svg inside another still leaves foreign content' => $inside('<div><svg><svg></svg><div/></div></svg>', '</div>');
+        yield 'a stray svg closer does not count below none' => $inside('<div></svg><svg><div/></div></svg>', '</div>');
         yield 'void element' => ['<br>', null];
         yield 'no tag' => ['text', null];
     }
