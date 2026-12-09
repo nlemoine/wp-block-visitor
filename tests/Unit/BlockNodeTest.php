@@ -1438,6 +1438,16 @@ final class BlockNodeTest extends TestCase
         $this->assertSame('<!-- wp:paragraph /-->', (string) $node);
     }
 
+    public function testRenamingAnAttributeToTheSameNumericNameKeepsIt(): void
+    {
+        $node = new BlockNode('core/paragraph', ['a', 'b']);
+
+        // 0 and '0' are one key for PHP: a rename to the same name, not a removal.
+        $node->renameAttribute(0, '0')->renameAttribute('1', 1);
+
+        $this->assertSame(['a', 'b'], $node->getAttributes());
+    }
+
     public function testAttributesStayAMapWhenAnotherKeyIsPresent(): void
     {
         $node = new BlockNode('core/paragraph', ['className' => 'x']);

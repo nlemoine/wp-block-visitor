@@ -921,7 +921,9 @@ final class BlockNode implements Stringable
 
     public function renameAttribute(int|string $from, int|string $to): self
     {
-        if ($from === $to || !$this->hasAttribute($from)) {
+        // Compared as strings: 0 and '0' are one key, and taking them for two names would set the
+        // attribute then remove it.
+        if ((string) $from === (string) $to || !$this->hasAttribute($from)) {
             return $this;
         }
 
