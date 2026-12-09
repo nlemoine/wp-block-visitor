@@ -304,16 +304,16 @@ Run the tests before (`composer install && composer test`) so a WordPress instan
 
 ## Cost
 
-Compared with `parse_blocks()` and WordPress 6.9's streaming `WP_Block_Processor` on a 2000-block document, PHP 8.5, Apple Silicon (`composer bench`):
+Compared with `parse_blocks()` and the streaming `WP_Block_Processor` (WordPress 6.9 and later) on a 2000-block document, WordPress 7.1, PHP 8.5, Apple M4 (`composer bench`):
 
 | 2000 blocks | BlockTraverser | WP_Block_Processor | parse_blocks() |
 |---|---|---|---|
-| Read: collect attachment IDs | 15 ms, 15 MB | 13 ms, 8 MB | 10 ms, 14 MB |
-| Write: add a class to every image | 17 ms, 15 MB | 17 ms, 9 MB | 13 ms, 16 MB |
+| Read: collect attachment IDs | 15 ms, 16 MB | 13 ms, 8 MB | 10 ms, 15 MB |
+| Write: add a class to every image | 18 ms, 16 MB | 17 ms, 9 MB | 12 ms, 17 MB |
 
 Memory is the process peak, 7 MB of which is PHP itself. Of the 15 ms of the read, 8.4 ms are `parse_blocks()`, 2.8 ms build the tree and 2.2 ms visit its 3939 nodes, freeform whitespace blocks included.
 
-**What you pay**: a block tree in memory, about the size of the `parse_blocks()` array, and, to read, about 10 percent more time than `WP_Block_Processor` and 45 percent more than `parse_blocks()`, for building the nodes and dispatching the visitor. To write, it costs the same as `WP_Block_Processor` and 35 percent more than `parse_blocks()`, since serializing straight from the nodes makes up for building them.
+**What you pay**: a block tree in memory, about the size of the `parse_blocks()` array, and, to read, about 25 percent more time than `WP_Block_Processor` and 60 percent more than `parse_blocks()`, for building the nodes and dispatching the visitor. To write, about 10 percent more than `WP_Block_Processor` and 50 percent more than `parse_blocks()`: serializing straight from the nodes makes up for most of the cost of building them.
 
 **What you get**: children can be inserted, removed, replaced or wrapped and `innerContent` stays consistent; untouched blocks come back as `serialize_blocks()` would write them; visitors compose in passes. `WP_Block_Processor` reads without building anything and is the right tool for scanning, but a modification is a span you splice into the source yourself. `parse_blocks()` gives you the tree and leaves the bookkeeping to you.
 
