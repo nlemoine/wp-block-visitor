@@ -1138,6 +1138,23 @@ final class BlockNodeTest extends TestCase
         }
     }
 
+    public function testOutOfRangeMessagesSayWhenThereAreNoInnerBlocks(): void
+    {
+        $group = new BlockNode('core/group');
+
+        try {
+            $group->removeInnerBlockAt(0);
+            $this->fail('Expected OutOfRangeException');
+        } catch (OutOfRangeException $exception) {
+            $this->assertSame('No inner block at index 0: "core/group" has no inner blocks.', $exception->getMessage());
+        }
+
+        $this->expectException(OutOfRangeException::class);
+        $this->expectExceptionMessage('No inner block at index 0: "core/group" has no inner blocks.');
+
+        $group->applyReplacements([0 => []]);
+    }
+
     // ------------------------------------------------------------------
     //  Guards against content corruption
     // ------------------------------------------------------------------

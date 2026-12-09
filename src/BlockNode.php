@@ -475,7 +475,7 @@ final class BlockNode implements Stringable
         $this->assertUnlocked();
         $count = \count($this->innerBlocks);
         if ($index < 0 || $index >= $count) {
-            throw new OutOfRangeException(\sprintf('No inner block at index %d, valid indexes are 0 to %d.', $index, $count - 1)); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
+            throw $this->noInnerBlockAt($index, $count); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
         }
 
         $replacements = \array_values($replacements);
@@ -1551,6 +1551,18 @@ final class BlockNode implements Stringable
     }
 
     /**
+     * The refusal of an index that is not one of a child, `$count` being the number of children.
+     */
+    private function noInnerBlockAt(int $index, int $count): OutOfRangeException
+    {
+        // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+        return new OutOfRangeException($count === 0
+            ? \sprintf('No inner block at index %d: "%s" has no inner blocks.', $index, $this->label())
+            : \sprintf('No inner block at index %d, valid indexes are 0 to %d.', $index, $count - 1));
+        // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+    }
+
+    /**
      * Makes this node the parent of the given nodes. Callers check `assertAdoptable()` on each
      * of them first, before changing anything.
      *
@@ -1919,7 +1931,7 @@ final class BlockNode implements Stringable
         $adopted = [];
         foreach ($replacements as $index => $nodes) {
             if ($index < 0 || $index >= $count) {
-                throw new OutOfRangeException(\sprintf('No inner block at index %d, valid indexes are 0 to %d.', $index, $count - 1)); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
+                throw $this->noInnerBlockAt($index, $count); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
             }
 
             $old = $this->innerBlocks[$index];
