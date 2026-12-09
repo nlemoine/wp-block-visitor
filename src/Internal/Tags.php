@@ -17,15 +17,6 @@ use WP_HTML_Tag_Processor;
  */
 final class Tags
 {
-    /**
-     * HTML elements that never have a closing tag.
-     *
-     * @see https://html.spec.whatwg.org/multipage/syntax.html#void-elements
-     */
-    private const array VOID_ELEMENTS = [
-        'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr',
-    ];
-
     private function __construct()
     {
     }
@@ -56,21 +47,21 @@ final class Tags
 
         $lastCloser = null;
         $lastEmpty = null;
-        // The last opener, with the offset right after it, as long as only whitespace followed.
-        $opener = null;
+        // The offset right after the last `div` opener, as long as only whitespace followed it.
+        $opened = null;
         // How many svg or math elements are open, the only place where a trailing slash closes a tag.
         $foreign = 0;
         while ($processor->next_token()) {
             $type = $processor->get_token_type();
             if ($type === '#text') {
                 if (\trim($processor->get_modifiable_text()) !== '') {
-                    $opener = null;
+                    $opened = null;
                 }
                 continue;
             }
 
             if ($type !== '#tag') {
-                $opener = null;
+                $opened = null;
                 continue;
             }
 
@@ -83,16 +74,14 @@ final class Tags
 
             if ($isCloser) {
                 $lastCloser = $span[0] ?? $lastCloser;
-                if ($tagName === 'div' && $opener !== null && $opener[0] === $tagName) {
-                    $lastEmpty = $opener[1];
+                if ($tagName === 'div' && $opened !== null) {
+                    $lastEmpty = $opened;
                 }
-                $opener = null;
+                $opened = null;
                 continue;
             }
 
-            $opener = $span !== null && !$selfClosed && !\in_array($tagName, self::VOID_ELEMENTS, true)
-                ? [$tagName, $span[0] + $span[1]]
-                : null;
+            $opened = $tagName === 'div' && $span !== null && !$selfClosed ? $span[0] + $span[1] : null;
         }
 
         return $lastEmpty ?? $lastCloser;
