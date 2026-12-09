@@ -38,6 +38,10 @@ use Stringable;
  * numeric and in order: PHP gives `{"0":"a"}` back as `['a']`. A delimiter holding a JSON array,
  * such as `<!-- wp:foo ["a"] /-->`, is not read as a block at all.
  *
+ * Two array shapes are declared here, for static analysis to import: `ParsedBlock` is the one
+ * described above, which `create()` reads, and `BlockArray` is what `toArray()` returns, the
+ * same keys with every one present.
+ *
  * @phpstan-type ParsedBlock array{
  *  blockName: string|null,
  *  attrs?: array<array-key, mixed>|null,
@@ -45,7 +49,7 @@ use Stringable;
  *  innerHTML?: string|null,
  *  innerContent?: list<string|null>|null,
  * }
- * @phpstan-type SerializedBlock array{
+ * @phpstan-type BlockArray array{
  *  blockName: string|null,
  *  attrs: array<string, mixed>,
  *  innerBlocks: list<array<string, mixed>>,
@@ -1143,7 +1147,7 @@ final class BlockNode implements Stringable
      * The node as `parse_blocks()` would give it, with one difference: attributes the parser
      * could not read, which it gives as `null`, are an empty array here.
      *
-     * @return SerializedBlock
+     * @return BlockArray
      *
      * @throws LogicException When this node is a root, which is a document and not a block: its
      *                        array would carry the root name, and `serialize_block()` would
