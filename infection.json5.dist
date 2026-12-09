@@ -4,6 +4,9 @@
         directories: ["src"],
     },
     tmpDir: "tmp/infection",
+    // Lets Infection reflect the anonymous WP_HTML_Tag_Processor subclass of
+    // src/Internal/Tags.php, which it does outside WordPress.
+    bootstrap: "tests/Support/infection-bootstrap.php",
     // The Mantle/WordPress bootstrap costs ~1s per process; leave headroom for
     // mutants that push a traversal into a slow path.
     timeout: 30,
