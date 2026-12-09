@@ -2686,6 +2686,14 @@ final class BlockNodeTest extends TestCase
         yield 'name' => [[
             'blockName' => 12,
         ], '"blockName" must be a string or null, int given',];
+        yield 'missing name' => [[
+            'name' => 'core/image',
+            'attrs' => ['id' => 1],
+        ], 'the "blockName" key is missing',];
+        yield 'nested block with a missing name' => [[
+            'blockName' => 'core/a',
+            'innerBlocks' => [['attrs' => ['id' => 1]]],
+        ], 'the "blockName" key is missing',];
         yield 'attributes' => [[
             'blockName' => 'core/a',
             'attrs' => 'oops',
@@ -2706,6 +2714,29 @@ final class BlockNodeTest extends TestCase
             'blockName' => 'core/a',
             'innerBlocks' => ['oops'],
         ], 'A block must be a BlockNode or a parse_blocks() array, string given',];
+    }
+
+    public function testAParsedBlockWithoutANameKeyIsRejectedByEveryBuilder(): void
+    {
+        $parsedBlock = ['attrs' => ['id' => 1], 'innerHTML' => '<p>x</p>'];
+        $builders = [
+            'constructor' => static fn (): BlockNode => new BlockNode('core/group', [], [$parsedBlock]),
+            'root' => static fn (): BlockNode => BlockNode::createRoot([$parsedBlock]),
+            'setInnerBlocks' => static fn (): BlockNode => (new BlockNode('core/group'))->setInnerBlocks([$parsedBlock]),
+            'prependInnerBlocks' => static fn (): BlockNode => (new BlockNode('core/group'))->prependInnerBlocks([$parsedBlock]),
+        ];
+
+        foreach ($builders as $builder => $build) {
+            try {
+                $build();
+                $this->fail(\sprintf('The block without a name key was accepted by %s.', $builder));
+            } catch (InvalidArgumentException $exception) {
+                $this->assertStringContainsString('the "blockName" key is missing', $exception->getMessage());
+                $this->assertStringContainsString('null for freeform content', $exception->getMessage());
+            }
+        }
+
+        $this->assertTrue(BlockNode::create(['blockName' => null, 'innerHTML' => '<p>x</p>'])->isFreeform());
     }
 
     public function testNullKeysOfAParsedBlockAreTakenAsMissing(): void
@@ -2883,6 +2914,7 @@ final class BlockNodeTest extends TestCase
         yield 'set' => [static fn (BlockNode $freeform, BlockNode $child): BlockNode => $freeform->setInnerBlocks([$child])];
         yield 'constructor' => [static fn (BlockNode $freeform, BlockNode $child): BlockNode => new BlockNode(null, [], [$child])];
         yield 'parsed array' => [static fn (BlockNode $freeform, BlockNode $child): BlockNode => BlockNode::create([
+            'blockName' => null,
             'innerBlocks' => [$child],
         ]),];
         yield 'nested parsed array' => [static fn (BlockNode $freeform, BlockNode $child): BlockNode => new BlockNode('core/group', [], [[
@@ -2892,6 +2924,7 @@ final class BlockNodeTest extends TestCase
             ],],
         ],]),];
         yield 'nested parsed array holding a node' => [static fn (BlockNode $freeform, BlockNode $child): BlockNode => new BlockNode('core/group', [], [[
+            'blockName' => null,
             'innerBlocks' => [$child],
         ],]),];
     }

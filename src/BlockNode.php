@@ -31,11 +31,13 @@ use Stringable;
  * chunks of `innerContent`, so it never goes stale. A visitor exception leaves the tree in an
  * undefined state: discard it.
  *
- * What `parse_blocks()` returns for a block, every key optional and `null` read as missing. The
+ * What `parse_blocks()` returns for a block. `blockName` is required, `null` for freeform
+ * content, so that an array written with other keys is refused rather than read as an empty
+ * freeform block. Every other key is optional and `null` read as missing. The
  * parser gives `null` attributes when their JSON is malformed, and a list when it is an array.
  *
  * @phpstan-type ParsedBlock array{
- *  blockName?: string|null,
+ *  blockName: string|null,
  *  attrs?: array<array-key, mixed>|null,
  *  innerBlocks?: list<array<string, mixed>|BlockNode>|null,
  *  innerHTML?: string|null,
@@ -177,12 +179,14 @@ final class BlockNode implements Stringable
     }
 
     /**
-     * Without `innerContent`, an `innerHTML` key is taken as the only HTML chunk, so a
-     * hand-written array with just `innerHTML` keeps its markup.
+     * The `blockName` key is required, `null` for a freeform node. Without `innerContent`, an
+     * `innerHTML` key is taken as the only HTML chunk, so a hand-written array with just
+     * `blockName` and `innerHTML` keeps its markup.
      *
      * @param array<string, mixed> $parsedBlock A `parse_blocks()` array, see the `ParsedBlock` shape.
      *
-     * @throws InvalidArgumentException|LogicException For the same reasons as the constructor.
+     * @throws InvalidArgumentException|LogicException For the same reasons as the constructor, and
+     *                                                 when the array has no `blockName` key.
      */
     public static function create(array $parsedBlock): self
     {
@@ -1404,6 +1408,7 @@ final class BlockNode implements Stringable
         // Every block of a parsed document passes here, so the valid case is one condition.
         if (
             \is_array($block)
+            && \array_key_exists('blockName', $block)
             && \is_string($block['blockName'] ?? '')
             && \is_array($block['attrs'] ?? [])
             && \is_array($block['innerBlocks'] ?? [])
@@ -1415,6 +1420,12 @@ final class BlockNode implements Stringable
 
         if (!\is_array($block)) {
             throw new InvalidArgumentException(\sprintf('A block must be a BlockNode or a parse_blocks() array, %s given.', \get_debug_type($block))); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
+        }
+
+        // Without it, an array written with other keys, such as `name`, would build an empty
+        // freeform node and lose the block.
+        if (!\array_key_exists('blockName', $block)) {
+            throw new InvalidArgumentException('Invalid parsed block: the "blockName" key is missing. Give it null for freeform content.');
         }
 
         $expected = [
