@@ -1328,11 +1328,27 @@ HTML
             $receiver->appendInnerBlock($kept);
             $this->fail('A wrapper listing a block it is not the parent of was accepted.');
         } catch (LogicException $exception) {
-            $this->assertStringContainsString('Cannot add block "core/cover" to "core/group": it holds "core/paragraph", which is still listed under no parent.', $exception->getMessage());
+            $this->assertStringContainsString('Cannot add block "core/cover" to "core/group": it holds "core/paragraph", which no longer has a parent.', $exception->getMessage());
         }
 
         $this->assertSame([], $receiver->getInnerBlocks());
         $this->assertNull($kept->getParent());
+    }
+
+    public function testAKeptWrapperWhoseNodeLeftItsParentStillRefusesItASecondTime(): void
+    {
+        [, $group, $a, $kept] = $this->keptWrapper();
+        $group->removeInnerBlock($a);
+
+        try {
+            $kept->appendInnerBlock($a);
+            $this->fail('The wrapper listed its block twice.');
+        } catch (LogicException $exception) {
+            $this->assertStringContainsString('this wrapper already lists "core/paragraph", which no longer has a parent.', $exception->getMessage());
+        }
+
+        $this->assertSame([$a], $kept->getInnerBlocks());
+        $this->assertNull($a->getParent());
     }
 
     public function testAWrapperCanTakeOtherNodesBeforeItIsReturned(): void

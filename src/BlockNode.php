@@ -1743,11 +1743,11 @@ final class BlockNode implements Stringable
     {
         // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
         return new LogicException(\sprintf(
-            'Cannot add block "%s" to "%s": this wrapper already lists "%s", which still belongs to %s. Return the wrapper from leave(), or put it in the place of that block.',
+            'Cannot add block "%s" to "%s": this wrapper already lists "%s", which %s. Return the wrapper from leave(), or put it in the place of that block.',
             $node->label(),
             $this->label(),
             $borrowed->label(),
-            $borrowed->parent instanceof self ? \sprintf('"%s"', $borrowed->parent->label()) : 'no parent',
+            $borrowed->parent instanceof self ? \sprintf('still belongs to "%s"', $borrowed->parent->label()) : 'no longer has a parent',
         ));
         // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
     }
@@ -1759,11 +1759,11 @@ final class BlockNode implements Stringable
     {
         // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
         return new LogicException(\sprintf(
-            'Cannot add block "%s" to "%s": it holds "%s", which is still listed under %s. Wrap only the node being left, and return the wrapper from leave().',
+            'Cannot add block "%s" to "%s": it holds "%s", which %s. Wrap only the node being left, and return the wrapper from leave().',
             $node->label(),
             $this->label(),
             $held->label(),
-            $held->parent instanceof self ? \sprintf('"%s"', $held->parent->label()) : 'no parent',
+            $held->parent instanceof self ? \sprintf('is still listed under "%s"', $held->parent->label()) : 'no longer has a parent',
         ));
         // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
     }
