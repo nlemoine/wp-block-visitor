@@ -22,7 +22,7 @@ final class Tags
      *
      * @see https://html.spec.whatwg.org/multipage/syntax.html#void-elements
      */
-    public const array VOID_ELEMENTS = [
+    private const array VOID_ELEMENTS = [
         'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr',
     ];
 

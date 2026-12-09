@@ -22,7 +22,7 @@ final class Placeholders
     /**
      * Separator Gutenberg emits between two sibling blocks, used when a list has none to copy.
      */
-    public const string SEPARATOR = "\n\n";
+    private const string SEPARATOR = "\n\n";
 
     /**
      * How many chunks can follow an edit for it to be made from the end of the list, see `splice()`.
