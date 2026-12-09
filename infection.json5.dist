@@ -25,15 +25,15 @@
     mutators: {
         "@default": true,
     },
-    // Baseline measured on 2026-12-09 with --with-uncovered, PHP 8.4: 1178
-    // mutants, 1108 killed, 10 timed out, 57 escaped, 3 uncovered (MSI 94.91%,
-    // covered MSI 95.15%). The escaped ones change no result a caller can see:
+    // Baseline measured on 2026-12-09 with --with-uncovered, PHP 8.4: 1203
+    // mutants, 1133 killed, 10 timed out, 57 escaped, 3 uncovered (MSI 95.01%,
+    // covered MSI 95.25%). The escaped ones change no result a caller can see:
     // checks another check already makes (depth, duplicates, adoptability),
     // array_values() on lists that are lists already, the scan direction of
     // Placeholders::position(), and paths that only save work. Two are the
     // code 0 of the exception BlockTraverser rethrows, left unpinned.
     // Timeouts count as killed and move with the load of the machine (10 to
-    // 16 over four runs).
+    // 16 over five runs).
     // Ratchet both up as the killable ones get killed.
     minMsi: 93,
     minCoveredMsi: 94,
