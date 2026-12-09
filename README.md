@@ -261,6 +261,7 @@ foreach (get_posts(['post_type' => $types, 'post_status' => 'any', 's' => 'wp:ac
 - On save, the content goes through kses unless the current user has `unfiltered_html`. From WP-CLI, there is no user by default: pass `--user` with an administrator (a super admin on multisite), or markup the editor allows can be stripped.
 - Untouched blocks come back byte for byte, so comparing the strings tells which posts changed. Run once without saving to review them, and keep the migration idempotent, as this one is, so a second run is a no-op.
 - For post types that support revisions, `wp_update_post()` stores one, so a migrated post can be restored from the editor.
+- On content you do not control, a document can be refused, even by a traversal that changes nothing: blocks nested deeper than `BlockNode::MAX_DEPTH` make `traverse()` throw, attributes JSON cannot encode make `(string)` throw. Put the traversal of each post in a `try` that catches `ExceptionInterface`, report the post id and go on with the next one.
 
 ### Prime the attachment cache for a list of posts
 
