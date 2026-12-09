@@ -181,7 +181,7 @@ final readonly class BlockTraverser
             if ($result === Traversal::Remove) {
                 $replacements[$index] = [];
             } elseif (\is_array($result)) {
-                $replacements[$index] = $this->replacementList($parent, $result, $child, $visitor);
+                $this->queueList($replacements, $index, $parent, $result, $child, $visitor);
             } elseif ($result instanceof BlockNode && $result !== $child) {
                 $this->assertNotSibling($parent, $result, $this->hook($visitor, 'leave'));
                 $replacements[$index] = [$result];
@@ -277,6 +277,25 @@ final readonly class BlockTraverser
             $parent->getBlockName() ?? '(freeform)',
         ));
         // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+    }
+
+    /**
+     * Queues the list `leave()` returned for the child at the given index. The current node alone
+     * in a list is no change, as when it is returned by itself, so it is not queued: a nested pass
+     * over a list an outer pass has locked would otherwise be refused for it.
+     *
+     * A method of its own so that `visitChildren()`, at the complexity limit, does not grow.
+     *
+     * @param array<int, list<BlockNode>> $replacements
+     * @param array<mixed> $result
+     *
+     * @throws LogicException When an item is not a node, or is a sibling of the current one.
+     */
+    private function queueList(array &$replacements, int $index, BlockNode $parent, array $result, BlockNode $child, BlockVisitorInterface $visitor): void
+    {
+        if ($result !== [$child]) {
+            $replacements[$index] = $this->replacementList($parent, $result, $child, $visitor);
+        }
     }
 
     /**

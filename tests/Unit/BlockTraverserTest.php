@@ -1192,6 +1192,39 @@ HTML
         yield 'in its own place' => [static fn (BlockNode $kept, BlockNode $node, BlockNode $parent): BlockNode => $kept->replaceInnerBlockAt(0, $node)];
     }
 
+    public function testATraversalOfAKeptWrapperReturningItsNodeAloneInAListLeavesItAlone(): void
+    {
+        [$root, $group, $a, $kept] = $this->keptWrapper();
+        $visitor = $this->logger(leave: static fn (BlockNode $block): array => [$block]);
+
+        (new BlockTraverser($visitor))->traverseChildren($kept);
+
+        $this->assertSame(['before core/cover', 'enter core/paragraph', 'leave core/paragraph', 'after core/cover'], $visitor->log);
+        $this->assertSame([$a], $kept->getInnerBlocks());
+        $this->assertSame($group, $a->getParent());
+        $this->assertSame($a, $group->getInnerBlocks()[0]);
+        $this->assertSame(self::GROUP, (string) $root);
+    }
+
+    public function testATraversalOfAKeptWrapperCannotExpandItsNode(): void
+    {
+        [$root, $group, $a, $kept] = $this->keptWrapper();
+        $visitor = $this->logger(leave: static fn (BlockNode $block): array => [$block, new BlockNode('core/spacer')]);
+
+        try {
+            (new BlockTraverser($visitor))->traverseChildren($kept);
+            $this->fail('The wrapper took its node a second time.');
+        } catch (LogicException $exception) {
+            $this->assertStringStartsWith(\sprintf('%s::leave() returned a value the tree refuses.', RecordingVisitor::class), $exception->getMessage());
+            $this->assertStringContainsString('this wrapper already lists "core/paragraph", which still belongs to "core/group"', $exception->getMessage());
+        }
+
+        $this->assertSame([$a], $kept->getInnerBlocks());
+        $this->assertSame($group, $a->getParent());
+        $this->assertSame($a, $group->getInnerBlocks()[0]);
+        $this->assertSame(self::GROUP, (string) $root);
+    }
+
     public function testAWrapperKeptAfterTheTraversalCanTakeThePlaceOfItsNode(): void
     {
         $root = BlockNode::createRoot(self::GROUP);
@@ -1429,6 +1462,24 @@ HTML
         (new BlockTraverser($outer))->traverse(self::TWO_TOP_LEVEL);
 
         $this->assertContains('leave core/heading', $inner->log);
+    }
+
+    public function testANestedTraversalOfAnAncestorCanReturnTheCurrentNodeAloneInAList(): void
+    {
+        $inner = $this->logger(leave: static fn (BlockNode $block): array => [$block]);
+        $outer = $this->logger(enter: static function (BlockNode $block) use ($inner): null {
+            $root = $block->getParent();
+            if ($root?->isRoot() === true && $block->getBlockName() === 'core/group') {
+                (new BlockTraverser($inner))->traverse($root);
+            }
+
+            return null;
+        });
+
+        $root = (new BlockTraverser($outer))->traverse(self::TWO_TOP_LEVEL);
+
+        $this->assertContains('leave core/heading', $inner->log);
+        $this->assertSame(self::TWO_TOP_LEVEL, (string) $root);
     }
 
     public function testANestedTraversalOfTheCurrentNodeCanChangeIt(): void
@@ -2021,6 +2072,31 @@ HTML
     private function logger(?Closure $enter = null, ?Closure $leave = null): RecordingVisitor
     {
         return new RecordingVisitor($enter, $leave);
+    }
+
+    /**
+     * A tree built from `GROUP` and a wrapper of its first paragraph, built from `leave()` and
+     * not returned.
+     *
+     * @return array{BlockNode, BlockNode, BlockNode, BlockNode} The root, the group, the paragraph and the wrapper.
+     */
+    private function keptWrapper(): array
+    {
+        $root = BlockNode::createRoot(self::GROUP);
+        $group = $root->getInnerBlocks()[0];
+        $a = $group->getInnerBlocks()[0];
+        $kept = null;
+        $visitor = $this->logger(leave: static function (BlockNode $block) use ($a, &$kept): null {
+            if ($block === $a) {
+                $kept = BlockNode::wrap($block, 'core/cover', [], '<section>', '</section>');
+            }
+
+            return null;
+        });
+        (new BlockTraverser($visitor))->traverse($root);
+        $this->assertInstanceOf(BlockNode::class, $kept);
+
+        return [$root, $group, $a, $kept];
     }
 
     /**
