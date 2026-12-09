@@ -1,6 +1,7 @@
 {
     "name": "n5s/wp-block-visitor",
     "description": "A powerful WordPress library to extract data from blocks or tranform blocks effortlessly.",
+    "license": "MIT",
     "type": "library",
     "authors": [
         {
