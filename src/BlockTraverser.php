@@ -46,7 +46,7 @@ final readonly class BlockTraverser
      * Every block of the document is visited. The root is not: it is not a block. Its children
      * list is locked during each pass like any other, so a visitor changes the top-level blocks
      * through what `leave()` returns, or directly from `beforeTraverse()` and `afterTraverse()`,
-     * where nothing is locked. If a visitor throws, the tree is left in an undefined state:
+     * where this pass locks nothing. If a visitor throws, the tree is left in an undefined state:
      * discard it.
      *
      * @param string|BlockNode $root The markup of a document, or a root from `BlockNode::createRoot()`.

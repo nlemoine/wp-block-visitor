@@ -27,14 +27,15 @@ interface BlockVisitorInterface
     /**
      * Called once before this visitor's pass over the tree, with the node the traversal starts
      * from: the root of the document, or the node `traverseChildren()` was given. The place to
-     * reset state kept between documents. The children of that node are not locked yet, so they
-     * can be changed here.
+     * reset state kept between documents. The children of that node are not locked by this pass
+     * yet, so they can be changed here, unless an outer pass is visiting them.
      */
     public function beforeTraverse(BlockNode $root): void;
 
     /**
      * Called once after this visitor's pass over the tree, with the node it started from as the
-     * pass left it. Its children are no longer locked, so they can be changed here.
+     * pass left it. Its children are no longer locked by this pass, so they can be changed here,
+     * unless an outer pass is visiting them.
      * Also called when the pass ended with `Traversal::Stop`, not when a hook threw.
      */
     public function afterTraverse(BlockNode $root): void;

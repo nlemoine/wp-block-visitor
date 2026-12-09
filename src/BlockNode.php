@@ -33,8 +33,10 @@ use Stringable;
  *
  * What `parse_blocks()` returns for a block. `blockName` is required, `null` for freeform
  * content, so that an array written with other keys is refused rather than read as an empty
- * freeform block. Every other key is optional and `null` read as missing. The
- * parser gives `null` attributes when their JSON is malformed, and a list when it is an array.
+ * freeform block. Every other key is optional and `null` read as missing. The parser gives
+ * `null` attributes when their JSON is malformed, and a list for an object whose names are all
+ * numeric and in order: PHP gives `{"0":"a"}` back as `['a']`. A delimiter holding a JSON array,
+ * such as `<!-- wp:foo ["a"] /-->`, is not read as a block at all.
  *
  * @phpstan-type ParsedBlock array{
  *  blockName: string|null,
@@ -77,7 +79,9 @@ final class BlockNode implements Stringable
      * deeper than this is therefore refused when it is built, far below the depth where the
      * crash starts and far above what an editor writes. A tree assembled node by node is not
      * checked when it is assembled; a traversal stops this many levels below the node it
-     * started from.
+     * started from. Only what is built from parsed arrays and what a traversal visits is
+     * bounded: on a tree assembled by hand deeper than that, `(string)`, `toArray()` and
+     * `clone` recurse without a bound.
      */
     public const int MAX_DEPTH = 1000;
 
@@ -122,7 +126,8 @@ final class BlockNode implements Stringable
      * @throws InvalidArgumentException When the name would not survive serialization or is the
      *                                  root name, when a parsed array does not have the
      *                                  `parse_blocks()` shape or nests blocks deeper than
-     *                                  `MAX_DEPTH`.
+     *                                  `MAX_DEPTH`, or when a content chunk is neither a string
+     *                                  nor a `null` placeholder.
      * @throws LogicException When the same node is listed twice, when a child is a root or cannot
      *                        leave its parent, or when a freeform node is given children.
      */
@@ -212,8 +217,9 @@ final class BlockNode implements Stringable
      * Whitespace around the block is ignored. Markup without any block comment is one freeform
      * block and yields a freeform node. Anything more is a document: use `createRoot()`.
      *
-     * @throws InvalidArgumentException When the markup is blank, or holds more than one block,
-     *                                  text before or after a block included.
+     * @throws InvalidArgumentException When the markup is blank, holds more than one block, text
+     *                                  before or after a block included, or nests blocks deeper
+     *                                  than `MAX_DEPTH`.
      */
     public static function createFromString(string $html): self
     {
@@ -456,7 +462,8 @@ final class BlockNode implements Stringable
      * several nodes expand it into siblings joined by the separator of the list. A replacement
      * that is already another child of this node is moved, not duplicated. The replaced child
      * can be among the replacements, as itself or inside a wrapper built from a hook, but only
-     * once.
+     * once. A wrapper built from a hook and kept rather than returned is the exception: it
+     * refuses the block it wraps, which still belongs to another parent, even in its own place.
      *
      * @throws OutOfRangeException When there is no child at the index.
      * @throws LogicException When a visitor is visiting the children, when a replacement is
@@ -550,7 +557,9 @@ final class BlockNode implements Stringable
      * A node without children takes its first ones before its last closing tag, or inside the
      * last empty `div` when it has one. That is where the blocks of a container go, and inside
      * the element, which is wrong for one that only holds text: `<p>Intro</p>` gets them before
-     * `</p>`. Set the content with a placeholder where they belong in that case.
+     * `</p>`. In that case split the content where they belong, as in
+     * `setInnerContent(['<p>Intro</p>', ''])`: content in two chunks or more takes the first
+     * children before its last chunk.
      *
      * @throws OutOfRangeException When the index is below zero or above the number of children.
      * @throws LogicException When a visitor is visiting the children, when this node is freeform,
@@ -775,8 +784,10 @@ final class BlockNode implements Stringable
     /**
      * Sets the content, keeping one placeholder per child.
      *
-     * A string is used as the sole HTML chunk, placeholders are appended after it.
-     * A list may contain `null` placeholders; missing ones are appended, surplus ones dropped.
+     * A string is used as the sole HTML chunk, the placeholders after it. A list may contain
+     * `null` placeholders, and the last ones are dropped when there are more than children.
+     * Missing ones go after the last placeholder of the list; in a list without any, after the
+     * chunk when there is one, and before the last chunk when there are several.
      *
      * @param string|list<string|null> $content
      *
@@ -950,7 +961,9 @@ final class BlockNode implements Stringable
 
     /**
      * Adds the classes the node does not have yet. The attribute is left as written when there
-     * is nothing to add, and rewritten with single spaces otherwise.
+     * is nothing to add, and rewritten with single spaces otherwise. A `className` that is not
+     * a string is read as no class, so adding a class replaces it, while `removeClassName()` has
+     * nothing to remove and leaves it.
      *
      * @param string $className One class, or several separated by whitespace. An empty string
      *                          adds nothing.
@@ -1143,7 +1156,10 @@ final class BlockNode implements Stringable
     }
 
     /**
-     * Serializes like `serialize_block()`, straight from the nodes.
+     * Serializes like `serialize_block()`, straight from the nodes, with one difference:
+     * attributes whose names are all numeric and in order are written as a JSON object
+     * (`{"0":"a"}`), where `serialize_blocks()` writes a list its own parser no longer reads as
+     * a block.
      *
      * @throws RuntimeException When the attributes of a block hold a value JSON cannot encode, or
      *                          a name in invalid UTF-8 that leaves them encoded as a list.
@@ -1698,7 +1714,6 @@ final class BlockNode implements Stringable
      *
      * @param BlockNode|null $except The child being replaced, which a replacement may hold.
      */
-
     private function borrowedChild(?BlockNode $except = null): ?BlockNode
     {
         $borrowed = $this->borrowed;
