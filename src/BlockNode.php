@@ -1561,6 +1561,11 @@ final class BlockNode implements Stringable
     private function assertAdoptable(BlockNode $node, ?BlockNode $replacing = null): int
     {
         $this->assertNotRoot($node->blockName);
+        // The borrowed child itself, even in its own place: adopting it would take it from the
+        // parent that still lists it.
+        if ($node === $this->borrowedChild()) {
+            throw $this->borrowedTwice($node, $node); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
+        }
         // Replacing the borrowed child by a node that holds it is how a wrapper is put inside another.
         $forbidden = $this->borrowedChild($replacing);
 

@@ -1189,6 +1189,7 @@ HTML
         ]);
         yield 'nested in a parsed array' => [$nested];
         yield 'in a new list' => [static fn (BlockNode $kept, BlockNode $node, BlockNode $parent): BlockNode => $kept->setInnerBlocks([new BlockNode('core/heading'), $parent])];
+        yield 'in its own place' => [static fn (BlockNode $kept, BlockNode $node, BlockNode $parent): BlockNode => $kept->replaceInnerBlockAt(0, $node)];
     }
 
     public function testAWrapperKeptAfterTheTraversalCanTakeThePlaceOfItsNode(): void
