@@ -1489,10 +1489,14 @@ final class BlockNode implements Stringable
         }
 
         if (\preg_match(self::BLOCK_NAME_PATTERN, $blockName) !== 1) {
+            // The name can come from a document: only its start goes into the message, escaped
+            // so that the message stays printable ASCII.
+            $length = \strlen($blockName);
             // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
             throw new InvalidArgumentException(\sprintf(
-                'Invalid block name "%s": expected a lowercase name such as "paragraph" or "core/paragraph".',
-                $blockName,
+                'Invalid block name "%s"%s: expected a lowercase name such as "paragraph" or "core/paragraph".',
+                \addcslashes(\substr($blockName, 0, 64), "\0..\37\"\\\177..\377"),
+                $length > 64 ? \sprintf('... (%d bytes)', $length) : '',
             ));
             // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
         }

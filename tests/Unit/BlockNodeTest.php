@@ -1455,6 +1455,27 @@ final class BlockNodeTest extends TestCase
         yield ['@root', '"@root" is not a block name'];
     }
 
+    public function testARefusedBlockNameIsQuotedShortAndPrintable(): void
+    {
+        $blockName = \str_repeat("a\r\n\e", 50000);
+
+        try {
+            (new BlockNode('core/paragraph'))->setBlockName($blockName);
+            $this->fail('The block name was accepted.');
+        } catch (InvalidArgumentException $exception) {
+            $message = $exception->getMessage();
+        }
+
+        $this->assertLessThan(300, \strlen($message));
+        $this->assertMatchesRegularExpression('/^[\x20-\x7E]+$/', $message);
+        $this->assertStringContainsString('Invalid block name "a\r\n\033a\r\n\033', $message);
+        $this->assertStringContainsString('"... (200000 bytes)', $message);
+
+        $this->expectExceptionMessage('Invalid block name "caf\303\251\\\\\"": expected');
+
+        (new BlockNode('core/paragraph'))->setBlockName('café\\"');
+    }
+
     #[DataProvider('validBlockNameProvider')]
     public function testOrdinaryBlockNamesAreAccepted(string $blockName, string $stored): void
     {
