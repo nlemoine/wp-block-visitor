@@ -72,6 +72,15 @@ HTML;
         $this->assertSame([$high, $plainA, $zero, $plainB, $low], $traverser->getVisitors());
     }
 
+    public function testAVisitorWithoutPriorityComesAfterOneOfPriorityOne(): void
+    {
+        $plain = new class extends AbstractBlockVisitor {
+        };
+        $one = $this->prioritized(1);
+
+        $this->assertSame([$one, $plain], (new BlockTraverser($plain, $one))->getVisitors());
+    }
+
     public function testAcceptsMarkupOrRootNode(): void
     {
         $traverser = new BlockTraverser();
@@ -749,7 +758,7 @@ HTML
         });
 
         $this->expectException(LogicException::class);
-        $this->expectExceptionMessage('leave() cannot return a sibling');
+        $this->expectExceptionMessage('leave() cannot return a sibling of the current node ("core/paragraph" under "core/group")');
 
         (new BlockTraverser($visitor))->traverse(self::GROUP);
     }
@@ -777,7 +786,7 @@ HTML
         });
 
         $this->expectException(LogicException::class);
-        $this->expectExceptionMessage('enter() cannot return a sibling');
+        $this->expectExceptionMessage('enter() cannot return a sibling of the current node ("core/paragraph" under "core/group")');
 
         (new BlockTraverser($visitor))->traverse(self::GROUP);
     }
@@ -856,6 +865,34 @@ HTML
         $this->expectExceptionMessage('holding string at position 1');
 
         (new BlockTraverser($visitor))->traverse(self::HEADING);
+    }
+
+    public function testAListReturnedWithOtherKeysIsReportedByPosition(): void
+    {
+        $visitor = $this->logger(leave: static fn (BlockNode $block): ?array => $block->getBlockName() === 'core/heading' ? [5 => $block, 9 => 'oops'] : null);
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('holding string at position 1');
+
+        (new BlockTraverser($visitor))->traverse(self::HEADING);
+    }
+
+    public function testLeaveCannotReturnTheSameNewNodeForTwoSiblings(): void
+    {
+        $root = BlockNode::createRoot(self::GROUP);
+        $heading = new BlockNode('core/heading', [], [], ['<h2>H</h2>']);
+        $visitor = $this->logger(leave: static fn (BlockNode $block): ?BlockNode => $block->getBlockName() === 'core/paragraph' ? $heading : null);
+
+        try {
+            (new BlockTraverser($visitor))->traverse($root);
+            $this->fail('The node was listed twice.');
+        } catch (LogicException $exception) {
+            $this->assertStringStartsWith(\sprintf('%s::leave() returned a value the tree refuses.', RecordingVisitor::class), $exception->getMessage());
+            $this->assertStringContainsString('Cannot add block "core/heading" to "core/group" twice', $exception->getMessage());
+        }
+
+        $this->assertNull($heading->getParent());
+        $this->assertSame(self::GROUP, (string) $root);
     }
 
     public function testRemovingEveryChildOfAWideParentStaysLinear(): void
@@ -1190,6 +1227,12 @@ HTML
         yield 'nested in a parsed array' => [$nested];
         yield 'in a new list' => [static fn (BlockNode $kept, BlockNode $node, BlockNode $parent): BlockNode => $kept->setInnerBlocks([new BlockNode('core/heading'), $parent])];
         yield 'in its own place' => [static fn (BlockNode $kept, BlockNode $node, BlockNode $parent): BlockNode => $kept->replaceInnerBlockAt(0, $node)];
+        yield 'as itself, after another block came and went' => [static function (BlockNode $kept, BlockNode $node, BlockNode $parent): BlockNode {
+            $other = new BlockNode('core/heading');
+            $kept->appendInnerBlock($other)->removeInnerBlock($other);
+
+            return $kept->appendInnerBlock($node);
+        },];
     }
 
     public function testATraversalOfAKeptWrapperReturningItsNodeAloneInAListLeavesItAlone(): void
@@ -1254,6 +1297,42 @@ HTML
 
         $this->assertSame($a, $kept->getInnerBlocks()[1]);
         $this->assertSame(1, \substr_count((string) $root, '<p>A</p>'));
+    }
+
+    public function testAKeptWrapperThatNoLongerListsItsNodeCanTakeIt(): void
+    {
+        [$root, $group, $a, $kept] = $this->keptWrapper();
+        $heading = new BlockNode('core/heading', [], [], ['<h2>H</h2>']);
+
+        $kept->replaceInnerBlockAt(0, $heading);
+
+        $this->assertSame([$heading], $kept->getInnerBlocks());
+        $this->assertSame($group, $a->getParent());
+        $this->assertSame(self::GROUP, (string) $root);
+
+        $kept->appendInnerBlock($a);
+
+        $this->assertSame([$heading, $a], $kept->getInnerBlocks());
+        $this->assertSame($kept, $a->getParent());
+        $this->assertCount(1, $group->getInnerBlocks());
+        $this->assertSame(1, \substr_count((string) $kept, '<p>A</p>'));
+    }
+
+    public function testAKeptWrapperWhoseNodeLeftItsParentIsRefusedElsewhere(): void
+    {
+        [, $group, $a, $kept] = $this->keptWrapper();
+        $group->removeInnerBlock($a);
+        $receiver = new BlockNode('core/group');
+
+        try {
+            $receiver->appendInnerBlock($kept);
+            $this->fail('A wrapper listing a block it is not the parent of was accepted.');
+        } catch (LogicException $exception) {
+            $this->assertStringContainsString('Cannot add block "core/cover" to "core/group": it holds "core/paragraph", which is still listed under no parent.', $exception->getMessage());
+        }
+
+        $this->assertSame([], $receiver->getInnerBlocks());
+        $this->assertNull($kept->getParent());
     }
 
     public function testAWrapperCanTakeOtherNodesBeforeItIsReturned(): void
