@@ -18,8 +18,6 @@ return RectorConfig::configure()
         deadCode: true,
         codeQuality: true,
         typeDeclarations: true,
-        instanceOf: true,
-        earlyReturn: true,
         phpunitCodeQuality: true,
         phpunitNarrowAsserts: true,
     )
