@@ -7,6 +7,7 @@ namespace n5s\BlockVisitor\Tests\Integration;
 use Generator;
 use n5s\BlockVisitor\BlockNode;
 use n5s\BlockVisitor\BlockTraverser;
+use n5s\BlockVisitor\Exception\RuntimeException;
 use n5s\BlockVisitor\Tests\Support\RecordingVisitor;
 use n5s\BlockVisitor\Tests\TestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -26,7 +27,8 @@ final class RoundTripTest extends TestCase
      *
      * Not among them: keys that are all numeric and in order, such as `{"0":"a","1":"b"}`.
      * WordPress writes those back as a list its parser no longer reads; the node keeps the
-     * object, which the unit tests cover.
+     * object, which the unit tests cover. Nor a value JSON cannot encode, the other documented
+     * difference, see `testAttributesJsonCannotEncodeAreDroppedByWordPressAndRefusedHere()`.
      */
     private const array ATTRS = [
         '',
@@ -136,6 +138,26 @@ final class RoundTripTest extends TestCase
 
         // 82 of the 300 when this was written: enough for the check above to mean something.
         $this->assertGreaterThanOrEqual(80, $wellFormed);
+    }
+
+    /**
+     * The second documented difference with WordPress. `1e999` decodes to `INF`, which JSON
+     * cannot encode: `serialize_blocks()` writes the block without any of its attributes, the
+     * node refuses to serialize rather than drop them. A change on either side shows here.
+     */
+    public function testAttributesJsonCannotEncodeAreDroppedByWordPressAndRefusedHere(): void
+    {
+        $document = '<!-- wp:paragraph {"x":1e999,"align":"center"} --><p>A</p><!-- /wp:paragraph -->';
+
+        $this->assertSame('<!-- wp:paragraph  --><p>A</p><!-- /wp:paragraph -->', \serialize_blocks(\parse_blocks($document)));
+
+        $root = BlockNode::createRoot($document);
+        $this->assertSame(['x' => \INF, 'align' => 'center'], $root->getInnerBlocks()[0]->getAttributes());
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Cannot serialize the attributes of block "core/paragraph": they hold a value JSON cannot encode');
+
+        $root->__toString();
     }
 
     public function testEveryNodeIsVisitedOnce(): void
