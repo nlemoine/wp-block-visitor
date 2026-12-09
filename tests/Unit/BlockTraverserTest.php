@@ -81,6 +81,18 @@ HTML;
         $this->assertSame([$one, $plain], (new BlockTraverser($plain, $one))->getVisitors());
     }
 
+    /**
+     * Named arguments make every parameter name part of the API: a rename fails here first.
+     */
+    public function testADocumentAndAParentAreGivenByName(): void
+    {
+        $traverser = new BlockTraverser();
+        $root = $traverser->traverse(document: self::GROUP);
+
+        $this->assertSame(self::GROUP, (string) $root);
+        $this->assertSame($root, $traverser->traverseChildren(parent: $root));
+    }
+
     public function testAcceptsMarkupOrRootNode(): void
     {
         $traverser = new BlockTraverser();

@@ -890,6 +890,49 @@ final class BlockNodeTest extends TestCase
         $this->assertSame(['<section>', null, null, '</section>'], $node->getInnerContent());
     }
 
+    /**
+     * Named arguments make every parameter name part of the API: a rename fails here first.
+     */
+    public function testEveryPublicParameterGoesByTheNameNamedArgumentsUse(): void
+    {
+        $a = BlockNode::create(parsedBlock: ['blockName' => 'core/a']);
+        $b = BlockNode::createFromString(html: '<!-- wp:b /-->');
+        $c = new BlockNode(blockName: 'core/c', attrs: ['id' => 'c'], innerBlocks: [], innerContent: []);
+        $d = new BlockNode('core/d');
+        $root = BlockNode::createRoot(blocks: [$a]);
+        $group = BlockNode::wrap(child: $a, blockName: 'core/group', attrs: ['id' => 'g'], before: '<div>', after: '</div>');
+
+        $group
+            ->appendInnerBlock(block: $b)
+            ->appendInnerBlocks(blocks: [$c])
+            ->prependInnerBlock(block: $d)
+            ->prependInnerBlocks(blocks: [['blockName' => 'core/e']])
+            ->removeInnerBlock(child: $d)
+            ->removeInnerBlockAt(index: 0)
+            ->insertInnerBlockAt(index: 1)
+            ->replaceInnerBlockAt(index: 0)
+            ->setInnerBlocks(innerBlocks: [$b, $c])
+            ->setInnerContent(innerContent: ['<div>', null, null, '</div>'])
+            ->wrapInnerContent(before: '<section>', after: '</section>')
+            ->setBlockName(blockName: 'core/column')
+            ->setAttributes(attributes: ['id' => 'x', 'width' => '50%'])
+            ->setAttribute(name: 'level', value: 2)
+            ->renameAttribute(from: 'id', to: 'anchor')
+            ->removeAttribute(name: 'level')
+            ->removeAttributes(names: ['width'])
+            ->addClassName(className: 'one two')
+            ->removeClassName(className: 'two');
+
+        $this->assertSame(0, $group->indexOf(child: $b));
+        $this->assertTrue($group->hasAttribute(name: 'anchor'));
+        $this->assertSame('x', $group->getAttribute(name: 'anchor'));
+        $this->assertTrue($group->hasClassName(className: 'one'));
+        $this->assertSame(
+            '<!-- wp:column {"anchor":"x","className":"one"} --><section><div><!-- wp:b /--><!-- wp:c {"id":"c"} /--></div></section><!-- /wp:column -->',
+            (string) $root,
+        );
+    }
+
     public function testVariadicNodesPassedWithStringKeysAreTakenInOrder(): void
     {
         $node = new BlockNode('core/group', [], [new BlockNode('core/a')], ['<div>', null, '</div>']);

@@ -360,13 +360,13 @@ final class BlockNode implements Stringable
      * @throws LogicException When this node is a root: named, the document would become one
      *                        block holding every other.
      */
-    public function setBlockName(string $newBlockName): self
+    public function setBlockName(string $blockName): self
     {
         if ($this->isRoot()) {
             throw new LogicException('Cannot rename a document root: it would become a block holding the whole document. Build that block and give it the inner blocks of the root instead.');
         }
 
-        $this->blockName = $this->blockNameFrom($newBlockName);
+        $this->blockName = $this->blockNameFrom($blockName);
 
         return $this;
     }
@@ -573,9 +573,9 @@ final class BlockNode implements Stringable
      *                        or when a node is listed twice, is a root, would close a cycle or
      *                        cannot leave its parent.
      */
-    public function insertInnerBlockAt(int $index, BlockNode ...$nodes): self
+    public function insertInnerBlockAt(int $index, BlockNode ...$blocks): self
     {
-        return $this->insertNodes($index, \array_values($nodes));
+        return $this->insertNodes($index, \array_values($blocks));
     }
 
     /**
@@ -796,17 +796,17 @@ final class BlockNode implements Stringable
      * Missing ones go after the last placeholder of the list; in a list without any, after the
      * chunk when there is one, and before the last chunk when there are several.
      *
-     * @param string|list<string|null> $content
+     * @param string|list<string|null> $innerContent
      *
      * @throws InvalidArgumentException When a chunk is neither a string nor a `null` placeholder.
      */
-    public function setInnerContent(string|array $content): self
+    public function setInnerContent(string|array $innerContent): self
     {
-        if (\is_array($content)) {
-            $this->assertChunks($content);
+        if (\is_array($innerContent)) {
+            $this->assertChunks($innerContent);
         }
 
-        $this->innerContent = \is_string($content) ? [$content] : \array_values($content);
+        $this->innerContent = \is_string($innerContent) ? [$innerContent] : \array_values($innerContent);
         $this->innerContent = Placeholders::reconcile($this->innerContent, \count($this->innerBlocks), $this->isRoot());
 
         return $this;
@@ -879,14 +879,14 @@ final class BlockNode implements Stringable
         return $this->attrs;
     }
 
-    public function getAttribute(int|string $attribute): mixed
+    public function getAttribute(int|string $name): mixed
     {
-        return $this->attrs[$attribute] ?? null;
+        return $this->attrs[$name] ?? null;
     }
 
-    public function hasAttribute(int|string $attribute): bool
+    public function hasAttribute(int|string $name): bool
     {
-        return \array_key_exists($attribute, $this->attrs);
+        return \array_key_exists($name, $this->attrs);
     }
 
     /**
@@ -899,28 +899,28 @@ final class BlockNode implements Stringable
         return $this;
     }
 
-    public function setAttribute(int|string $attribute, mixed $value): self
+    public function setAttribute(int|string $name, mixed $value): self
     {
         // The same key either way: PHP stores a numeric string name as an integer.
-        $this->attrs[(string) $attribute] = $value;
+        $this->attrs[(string) $name] = $value;
 
         return $this;
     }
 
-    public function removeAttribute(int|string $attribute): self
+    public function removeAttribute(int|string $name): self
     {
-        unset($this->attrs[$attribute]);
+        unset($this->attrs[$name]);
 
         return $this;
     }
 
     /**
-     * @param list<int|string> $attributes
+     * @param list<int|string> $names
      */
-    public function removeAttributes(array $attributes): self
+    public function removeAttributes(array $names): self
     {
-        foreach ($attributes as $attribute) {
-            $this->removeAttribute($attribute);
+        foreach ($names as $name) {
+            $this->removeAttribute($name);
         }
 
         return $this;

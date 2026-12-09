@@ -49,7 +49,7 @@ final readonly class BlockTraverser
      * where this pass locks nothing. If a visitor throws, the tree is left in an undefined state:
      * discard it.
      *
-     * @param string|BlockNode $root The markup of a document, or a root from `BlockNode::createRoot()`.
+     * @param string|BlockNode $document The markup of a document, or a root from `BlockNode::createRoot()`.
      *
      * @throws InvalidArgumentException When the node is not a root, which would not be visited
      *                                  itself, or when the markup nests blocks deeper than
@@ -58,9 +58,9 @@ final readonly class BlockTraverser
      *                        when a pass goes deeper than `BlockNode::MAX_DEPTH`: a tree
      *                        assembled by hand that deep, or a visitor nesting without end.
      */
-    public function traverse(string|BlockNode $root): BlockNode
+    public function traverse(string|BlockNode $document): BlockNode
     {
-        $root = $root instanceof BlockNode ? $root : BlockNode::createRoot($root);
+        $root = $document instanceof BlockNode ? $document : BlockNode::createRoot($document);
         if (!$root->isRoot()) {
             // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
             throw new InvalidArgumentException(\sprintf(
