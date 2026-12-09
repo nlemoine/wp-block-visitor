@@ -890,6 +890,49 @@ final class BlockNodeTest extends TestCase
         $this->assertSame(['<section>', null, null, '</section>'], $node->getInnerContent());
     }
 
+    public function testVariadicNodesPassedWithStringKeysAreTakenInOrder(): void
+    {
+        $node = new BlockNode('core/group', [], [new BlockNode('core/a')], ['<div>', null, '</div>']);
+        $b = new BlockNode('core/b');
+        $c = new BlockNode('core/c');
+
+        $node->replaceInnerBlockAt(0, ...['first' => $b]);
+        $node->insertInnerBlockAt(0, ...['first' => $c]);
+
+        $this->assertSame([$c, $b], $node->getInnerBlocks());
+        $this->assertSame(['<div>', null, "\n\n", null, '</div>'], $node->getInnerContent());
+    }
+
+    public function testArraysBuiltAsChildrenGetTheContentTheConstructorWouldGiveThem(): void
+    {
+        $node = new BlockNode('core/columns', [], [
+            ['blockName' => 'core/paragraph', 'innerHTML' => '<p>x</p>'],
+            ['blockName' => 'core/paragraph', 'innerContent' => [3 => '<p>y</p>']],
+            [
+                'blockName' => 'core/group',
+                'innerBlocks' => [['blockName' => 'core/a'], ['blockName' => 'core/b']],
+                'innerContent' => ['<div>', '</div>'],
+            ],
+        ]);
+        [$innerHtmlOnly, $keyed, $group] = $node->getInnerBlocks();
+
+        $this->assertSame(['<p>x</p>'], $innerHtmlOnly->getInnerContent());
+        $this->assertSame(['<p>y</p>'], $keyed->getInnerContent());
+        $this->assertSame(['<div>', null, "\n\n", null, '</div>'], $group->getInnerContent());
+        $this->assertSame(
+            '<!-- wp:group --><div><!-- wp:a /-->' . "\n\n" . '<!-- wp:b /--></div><!-- /wp:group -->',
+            (string) $group,
+        );
+    }
+
+    public function testAnArrayBuiltAsAChildCannotHoldAChunkOfAnotherType(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('innerContent must hold HTML strings and null placeholders, found int at position 0');
+
+        new BlockNode('core/group', [], [['blockName' => 'core/paragraph', 'innerContent' => [5]]]);
+    }
+
     public function testWrapInnerContentWritesTheMarkupOnEachSide(): void
     {
         $node = new BlockNode('core/group', [], [new BlockNode('core/a')]);
@@ -971,6 +1014,17 @@ final class BlockNodeTest extends TestCase
         $this->expectExceptionMessage('Cannot add block "core/outer" to "core/inner": that would close a cycle');
 
         $inner->appendInnerBlock($outer);
+    }
+
+    public function testACycleThroughAnyChildOfTheAddedBlockIsRejected(): void
+    {
+        $receiver = new BlockNode('core/r');
+        $added = new BlockNode('core/x', [], [new BlockNode('core/a'), new BlockNode('core/b', [], [$receiver])]);
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('Cannot add block "core/x" to "core/r": that would close a cycle');
+
+        $receiver->appendInnerBlock($added);
     }
 
     public function testTheSameChildCannotBeListedTwice(): void
@@ -1503,6 +1557,20 @@ final class BlockNodeTest extends TestCase
         (new BlockNode('core/paragraph'))->setBlockName('café\\"');
     }
 
+    public function testARefusedBlockNameIsQuotedUpToSixtyFourBytes(): void
+    {
+        try {
+            new BlockNode(\str_repeat('A', 64));
+            $this->fail('The block name was accepted.');
+        } catch (InvalidArgumentException $exception) {
+            $this->assertStringStartsWith('Invalid block name "' . \str_repeat('A', 64) . '": expected', $exception->getMessage());
+        }
+
+        $this->expectExceptionMessage('Invalid block name "' . \str_repeat('A', 64) . '"... (65 bytes): expected');
+
+        new BlockNode(\str_repeat('A', 65));
+    }
+
     #[DataProvider('validBlockNameProvider')]
     public function testOrdinaryBlockNamesAreAccepted(string $blockName, string $stored): void
     {
@@ -1719,6 +1787,64 @@ final class BlockNodeTest extends TestCase
         $this->assertStringContainsString('<div class="wp-block-group"><!-- wp:paragraph --><p>in</p><!-- /wp:paragraph --></div>', (string) $group);
     }
 
+    public function testSettingTheChildrenOfAContainerTheParserLeftEmptyStaysInsideTheWrapper(): void
+    {
+        $group = BlockNode::createFromString("<!-- wp:group -->\n<div class=\"wp-block-group\"></div>\n<!-- /wp:group -->");
+
+        $group->setInnerBlocks([new BlockNode('core/a'), new BlockNode('core/b')]);
+
+        $this->assertSame(["\n<div class=\"wp-block-group\">", null, "\n\n", null, "</div>\n"], $group->getInnerContent());
+        $this->assertSame("<!-- wp:group -->\n<div class=\"wp-block-group\"><!-- wp:a /-->\n\n<!-- wp:b /--></div>\n<!-- /wp:group -->", (string) $group);
+    }
+
+    public function testMovingSeveralChildrenOutInOneCallTakesTheirPlaceholdersAlong(): void
+    {
+        [$a, $b, $c] = [new BlockNode('core/a'), new BlockNode('core/b'), new BlockNode('core/c')];
+        $donor = new BlockNode('core/group', [], [$a, $b, $c], ['<div>', null, "\n\n", null, "\n\n", null, '</div>']);
+        $receiver = new BlockNode('core/column', [], [], ['<div>', '</div>']);
+
+        $receiver->appendInnerBlocks([$a, $c]);
+
+        $this->assertSame([$b], $donor->getInnerBlocks());
+        $this->assertSame(['<div>', null, '</div>'], $donor->getInnerContent());
+        $this->assertSame('<!-- wp:group --><div><!-- wp:b /--></div><!-- /wp:group -->', (string) $donor);
+        $this->assertSame([$a, $c], $receiver->getInnerBlocks());
+        $this->assertSame(['<div>', null, "\n\n", null, '</div>'], $receiver->getInnerContent());
+    }
+
+    public function testMovingSeveralOwnChildrenInOneCallTakesTheirPlaceholdersAlong(): void
+    {
+        [$a, $b, $c] = [new BlockNode('core/a'), new BlockNode('core/b'), new BlockNode('core/c')];
+        $group = new BlockNode('core/group', [], [$a, $b, $c], ['<div>', null, "\n\n", null, "\n\n", null, '</div>']);
+
+        $group->appendInnerBlocks([$a, $c]);
+
+        $this->assertSame([$b, $a, $c], $group->getInnerBlocks());
+        $this->assertSame(['<div>', null, "\n\n", null, "\n\n", null, '</div>'], $group->getInnerContent());
+    }
+
+    public function testChangingTheChildrenOfALockedNodeIsRefusedAsSuchWithAnOwnChildNestedInAnArray(): void
+    {
+        $group = $this->group();
+        $a = $group->getInnerBlocks()[0];
+        $markup = (string) $group;
+
+        foreach (['appendInnerBlocks', 'prependInnerBlocks'] as $method) {
+            $group->lockChildren();
+            try {
+                $group->{$method}([['blockName' => 'core/quote', 'innerBlocks' => [$a]]]);
+                $this->fail($method . '() changed a locked list.');
+            } catch (LogicException $exception) {
+                $this->assertStringStartsWith('Cannot change the children of "core/group" while a visitor is visiting them.', $exception->getMessage());
+            } finally {
+                $group->unlockChildren();
+            }
+
+            $this->assertSame($group, $a->getParent());
+            $this->assertSame($markup, (string) $group);
+        }
+    }
+
     public function testInsertingIntoAContainerWithoutAnyClosingTagAppendsAtTheEnd(): void
     {
         $node = new BlockNode('core/group', [], [], ['<div>']);
@@ -1799,6 +1925,44 @@ final class BlockNodeTest extends TestCase
         $this->expectExceptionMessage('Cannot add block "core/a" to "core/group" twice');
 
         $node->insertInnerBlockAt(0, $child, $child);
+    }
+
+    public function testTheSameNodeCannotReplaceAChildTwice(): void
+    {
+        $group = $this->group();
+        $children = $group->getInnerBlocks();
+        $markup = (string) $group;
+        $child = new BlockNode('core/a');
+
+        try {
+            $group->replaceInnerBlockAt(0, $child, $child);
+            $this->fail('The node was listed twice.');
+        } catch (LogicException $exception) {
+            $this->assertStringContainsString('Cannot add block "core/a" to "core/group" twice', $exception->getMessage());
+        }
+
+        $this->assertSame($children, $group->getInnerBlocks());
+        $this->assertSame($markup, (string) $group);
+        $this->assertNull($child->getParent());
+    }
+
+    public function testABatchCannotGiveTheSameNodeToTwoChildren(): void
+    {
+        $group = $this->group();
+        $children = $group->getInnerBlocks();
+        $markup = (string) $group;
+        $child = new BlockNode('core/a');
+
+        try {
+            $group->applyReplacements([0 => [$child], 1 => [$child]]);
+            $this->fail('The node was listed twice.');
+        } catch (LogicException $exception) {
+            $this->assertStringContainsString('Cannot add block "core/a" to "core/group" twice', $exception->getMessage());
+        }
+
+        $this->assertSame($children, $group->getInnerBlocks());
+        $this->assertSame($markup, (string) $group);
+        $this->assertNull($child->getParent());
     }
 
     public function testSetInnerContentWithAStringPutsTheChildrenAfterIt(): void
@@ -2276,7 +2440,8 @@ final class BlockNodeTest extends TestCase
         $target = new BlockNode('core/group', [], [], ['<div></div>']);
 
         try {
-            $target->appendInnerBlocks([['blockName' => 'core/quote', 'innerBlocks' => [$paragraph]], $invalid]);
+            // A block without inner blocks comes first: the check goes on to the blocks after it.
+            $target->appendInnerBlocks([['blockName' => 'core/separator'], ['blockName' => 'core/quote', 'innerBlocks' => [$paragraph]], $invalid]);
             $this->fail('The invalid array should be rejected');
         } catch (\Throwable $caught) {
             $this->assertInstanceOf($exception, $caught);
@@ -2295,6 +2460,7 @@ final class BlockNodeTest extends TestCase
         yield 'invalid name' => [['blockName' => 'Not Valid'], InvalidArgumentException::class];
         yield 'invalid chunk' => [['blockName' => 'core/paragraph', 'innerContent' => [5]], InvalidArgumentException::class];
         yield 'nested root name' => [['blockName' => 'core/group', 'innerBlocks' => [['blockName' => '@root']]], InvalidArgumentException::class];
+        yield 'freeform parent' => [['blockName' => null, 'innerBlocks' => [['blockName' => 'core/paragraph']]], LogicException::class];
     }
 
     public function testANodeListedTwiceAcrossParsedArraysIsRejectedBeforeAnythingMoves(): void
