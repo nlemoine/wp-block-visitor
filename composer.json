@@ -1,8 +1,20 @@
 {
     "name": "n5s/wp-block-visitor",
-    "description": "A powerful WordPress library to extract data from blocks or transform blocks effortlessly.",
+    "description": "Traverse and transform WordPress block trees with visitors, then serialize them back to block markup.",
     "license": "MIT",
     "type": "library",
+    "keywords": [
+        "wordpress",
+        "gutenberg",
+        "blocks",
+        "block-editor",
+        "visitor",
+        "visitor-pattern",
+        "traverser",
+        "tree",
+        "transform",
+        "migration"
+    ],
     "authors": [
         {
             "name": "Nicolas Lemoine",
@@ -10,6 +22,11 @@
             "homepage": "https://n5s.dev/"
         }
     ],
+    "homepage": "https://github.com/nlemoine/wp-block-visitor",
+    "support": {
+        "issues": "https://github.com/nlemoine/wp-block-visitor/issues",
+        "source": "https://github.com/nlemoine/wp-block-visitor"
+    },
     "require": {
         "php": ">=8.3"
     },
