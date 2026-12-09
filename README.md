@@ -165,15 +165,17 @@ $block->removeClassName('is-style-fill');
 
 The class helpers read and write the `className` attribute, split on whitespace like an HTML `class`: a name holding spaces is that many classes, and an empty one is none. They do not touch the markup. A static block whose saved HTML carries its classes needs that HTML changed as well, or the editor reports the block as invalid.
 
+An attribute whose name is a number, such as `{"0":"a"}` in a delimiter, is stored by PHP under an integer key, so `getAttributes()` gives it back as `[0 => 'a']`; the attribute methods take a name as an integer or a string alike.
+
 ### Children
 
-Every child mutator keeps `innerContent` in sync: the HTML around the children is preserved, one placeholder per child is maintained, and parents are updated. A block appears at most once in the tree: inserting a node that is already a child of the same parent moves it, and listing the same node twice throws a `LogicException`. A root node cannot become a child: insert its inner blocks instead. A freeform node, the one without a name the parser builds for the text between blocks, cannot hold blocks: it has no delimiters to hold them in.
+Every child mutator keeps `innerContent` in sync: the HTML around the children is preserved, one placeholder per child is maintained, and parents are updated. A block appears at most once in the tree: inserting a node that is already a child of the same parent moves it, and listing the same node twice throws a `LogicException`. A root node cannot become a child: insert its inner blocks instead. A freeform node, the one without a name the parser builds for the text between blocks, cannot hold blocks: it has no delimiters to hold them in. On a wide parent, appending one block at a time and removing the last by position (`removeInnerBlockAt()`) cost the same whatever the size of the list; inserting or removing anywhere else one call at a time moves the rest of the list each time, and `removeInnerBlock()` searches for its node, so change many children in one call (`setInnerBlocks()`, or one mutator given the whole list).
 
 A node without children has no placeholder to tell where its first blocks go. The child mutators decide from its content, by the first rule that applies:
 
 1. Content split in two or more chunks: before the last chunk.
 2. A single chunk holding an empty `div`: inside the last one. That is the element a cover, a media-text or a legacy group keeps for its blocks.
-3. A single chunk with a closing tag: before the last closing tag, so inside `<div class="wp-block-group"></div>`, and after the text of `<li>Item</li>`, where a nested list goes.
+3. A single chunk with a closing tag: before the last closing tag, so inside `<div class="wp-block-group"></div>`, and after the text of `<li>Item</li>`, where a nested list goes. A closing tag at the very start of the chunk does not count, nor those of `script`, `style`, `textarea` and `title`, which the HTML API reads with their content.
 4. Anything else, no content included: after the content.
 
 These rules decide what is written, and two kinds of markup defeat them. A quote's citation and a gallery's caption come after the inner blocks, which no rule on the closing tags can know: the first block inserted into an empty quote or gallery that has one lands after it. A node whose only markup is an element holding text, such as `<p>Intro</p>`, gets its first block inside that element. In both cases say where the blocks go before inserting them, with the content split there, which is rule 1:
@@ -183,7 +185,7 @@ $quote->setInnerContent(['<blockquote class="wp-block-quote">', '<cite>Author</c
 $quote->appendInnerBlock($paragraph); // between the two chunks
 ```
 
-Only the child mutators cut a chunk. The constructor, `create()` and `setInnerContent()` take the content as it is given and add the placeholders it lacks after it, so a container built with its children in one call needs its content as a list, placeholders included.
+Only the child mutators cut a chunk. The constructor, `create()` and `setInnerContent()` take the content as it is given and add the placeholders it lacks after its last placeholder; content without any gets them before its last chunk, or after it when it is a single chunk. So a container built with its children in one call needs its content as a list, placeholders included.
 
 ```php
 $block->appendInnerBlock($child);
@@ -209,6 +211,8 @@ $block->setInnerContent(["\n<div>", null, "</div>\n"]);  // full chunk list
 $block->wrapInnerContent('<div class="wp-block-group">', '</div>'); // written as given on each side, nothing is read from the markup
 $block->clearInnerContent();                              // drops the HTML, keeps the placeholders
 ```
+
+On a node without children, `wrapInnerContent()` joins the markup to the first and last chunks instead of adding chunks, so the rules for its first blocks read the content as before: a lone chunk stays a lone chunk, read with the new markup in it.
 
 ### Rejected input
 
