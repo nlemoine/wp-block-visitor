@@ -1451,6 +1451,16 @@ final class BlockNode implements Stringable
             return;
         }
 
+        self::refuseShape($block);
+    }
+
+    /**
+     * Says what is wrong with a value `assertShape()` did not take for a parsed block.
+     *
+     * @throws InvalidArgumentException
+     */
+    private static function refuseShape(mixed $block): void
+    {
         if (!\is_array($block)) {
             throw new InvalidArgumentException(\sprintf('A block must be a BlockNode or a parse_blocks() array, %s given.', \get_debug_type($block))); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
         }
@@ -1714,7 +1724,18 @@ final class BlockNode implements Stringable
             }
         }
 
-        // Adopting takes the node from its parent, which is what the lock on that parent forbids.
+        $this->assertFreeToLeave($node);
+
+        return $held;
+    }
+
+    /**
+     * Adopting a node takes it from its parent, which is what the lock on that parent forbids.
+     *
+     * @throws LogicException When a visitor is visiting the children of the parent of the node.
+     */
+    private function assertFreeToLeave(BlockNode $node): void
+    {
         $parent = $node->parent;
         if ($parent instanceof self && $parent !== $this && $parent->childrenLocks > 0 && $parent->indexOf($node) !== null) {
             // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
@@ -1725,8 +1746,6 @@ final class BlockNode implements Stringable
             ));
             // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
         }
-
-        return $held;
     }
 
     /**
