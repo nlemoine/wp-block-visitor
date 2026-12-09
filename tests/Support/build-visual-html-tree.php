@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-// phpcs:disable Syde.Functions.DisallowGlobalFunction.Found, SlevomatCodingStandard.Complexity.Cognitive.ComplexityTooHigh
+// phpcs:disable Syde.Functions.DisallowGlobalFunction.Found, SlevomatCodingStandard.Complexity.Cognitive.ComplexityTooHigh, Syde.Functions.ArgumentTypeDeclaration.NoArgumentType
 
 /**
  * Generates representation of the semantic HTML tree structure.

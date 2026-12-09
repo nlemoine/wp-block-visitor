@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+// phpcs:disable PSR1.Files.SideEffects.FoundWithSymbols -- A bootstrap: it defines the two constants WordPress needs and loads its files.
+
 $root = realpath(__DIR__ . '/..');
 if ($root === false) {
     throw new RuntimeException('Could not resolve root directory');

@@ -29,6 +29,7 @@ final class Tags
      * slot); otherwise, as in a details block whose summary holds text, before the last closing
      * tag. Null when the markup has no closing tag.
      */
+    // phpcs:ignore SlevomatCodingStandard.Complexity.Cognitive.ComplexityTooHigh -- One pass over the tokens with four values carried along: split, each part would take and give them all.
     public static function emptyPosition(string $html): ?int
     {
         // The processor knows where each token lies but only exposes it through a bookmark, which

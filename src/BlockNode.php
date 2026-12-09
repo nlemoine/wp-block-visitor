@@ -360,7 +360,7 @@ final class BlockNode implements Stringable
      * @throws LogicException When this node is a root: named, the document would become one
      *                        block holding every other.
      */
-    public function setBlockName(string $blockName): self
+    public function setBlockName(string $blockName): self // phpcs:ignore Syde.Classes.DisallowGetterSetter.SetterFound -- Public API.
     {
         if ($this->isRoot()) {
             throw new LogicException('Cannot rename a document root: it would become a block holding the whole document. Build that block and give it the inner blocks of the root instead.');
@@ -728,7 +728,7 @@ final class BlockNode implements Stringable
      *                        and the list is not empty, or when a node is listed twice, is a
      *                        root, would close a cycle or cannot leave its parent.
      */
-    public function setInnerBlocks(array $innerBlocks): self
+    public function setInnerBlocks(array $innerBlocks): self // phpcs:ignore Syde.Classes.DisallowGetterSetter.SetterFound -- Public API.
     {
         $this->assertUnlocked();
         // Kept from before toNodes(), which takes an own child nested in a parsed array out of
@@ -800,7 +800,7 @@ final class BlockNode implements Stringable
      *
      * @throws InvalidArgumentException When a chunk is neither a string nor a `null` placeholder.
      */
-    public function setInnerContent(string|array $innerContent): self
+    public function setInnerContent(string|array $innerContent): self // phpcs:ignore Syde.Classes.DisallowGetterSetter.SetterFound -- Public API.
     {
         if (\is_array($innerContent)) {
             $this->assertChunks($innerContent);
@@ -892,14 +892,14 @@ final class BlockNode implements Stringable
     /**
      * @param array<string, mixed> $attributes
      */
-    public function setAttributes(array $attributes): self
+    public function setAttributes(array $attributes): self // phpcs:ignore Syde.Classes.DisallowGetterSetter.SetterFound -- Public API.
     {
         $this->attrs = $attributes;
 
         return $this;
     }
 
-    public function setAttribute(int|string $name, mixed $value): self
+    public function setAttribute(int|string $name, mixed $value): self // phpcs:ignore Syde.Classes.DisallowGetterSetter.SetterFound -- Public API.
     {
         // The same key either way: PHP stores a numeric string name as an integer.
         $this->attrs[(string) $name] = $value;

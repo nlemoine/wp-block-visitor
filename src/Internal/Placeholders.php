@@ -57,7 +57,7 @@ final class Placeholders
                     return $position;
                 }
             }
-        } else {
+        } else { // phpcs:ignore Syde.ControlStructures.DisallowElse.ElseFound -- The same scan from either end.
             $seen = $children;
             for ($position = \count($content) - 1; $position >= 0; $position--) {
                 if ($content[$position] === null && --$seen === $child) {
@@ -164,7 +164,7 @@ final class Placeholders
         } elseif ($index === $children) {
             $position = self::position($content, $children - 1, $children) + 1;
             $run = self::run($count, $separator, true, false);
-        } else {
+        } else { // phpcs:ignore Syde.ControlStructures.DisallowElse.ElseFound -- Three cases that set the same two values.
             $position = self::position($content, $index, $children);
             $run = self::run($count, $separator, false, true);
         }

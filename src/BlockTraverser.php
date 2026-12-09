@@ -148,6 +148,7 @@ final readonly class BlockTraverser
      * @param array<int, list<BlockNode>> $replacements Filled with what `leave()` returned, by index.
      * @return bool Whether the visitor asked to stop.
      */
+    // phpcs:ignore SlevomatCodingStandard.Complexity.Cognitive.ComplexityTooHigh -- The loop every block goes through, kept in one method: a call per block costs more than it reads better.
     private function visitChildren(BlockNode $parent, BlockVisitorInterface $visitor, array &$replacements, int $depth): bool
     {
         foreach ($parent->getInnerBlocks() as $index => $child) {

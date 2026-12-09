@@ -1668,7 +1668,7 @@ final class BlockNodeTest extends TestCase
         // "0", and the attributes a list.
         $node = new BlockNode('core/group', ["\xFF0" => 'x'], [], ['<div></div>']);
         $substitute = \ini_get('mbstring.substitute_character');
-        \ini_set('mbstring.substitute_character', 'none');
+        \ini_set('mbstring.substitute_character', 'none'); // phpcs:ignore WordPress.PHP.IniSet.Risky -- The only way to this refusal, restored below.
 
         try {
             $node->__toString();
@@ -1676,7 +1676,7 @@ final class BlockNodeTest extends TestCase
         } catch (RuntimeException $exception) {
             $this->assertStringContainsString('Cannot serialize the attributes of block "core/group"', $exception->getMessage());
         } finally {
-            \ini_set('mbstring.substitute_character', (string) $substitute);
+            \ini_set('mbstring.substitute_character', (string) $substitute); // phpcs:ignore WordPress.PHP.IniSet.Risky
         }
     }
 
