@@ -23,6 +23,7 @@
 
 * Add `setInnerContent` and `clearAttributes`  methods ([4e8ffa7](https://github.com/nlemoine/wp-block-visitor/commit/4e8ffa78a3a25d21458ee229a46ad9836be4deed))
 * Add addClassName/removeClassName methods ([a61679c](https://github.com/nlemoine/wp-block-visitor/commit/a61679ce974a0674f7dc91b4f5a7d5c33533dde9))
+* add removeInnerBlock() and isFreeform() ([462daa7](https://github.com/nlemoine/wp-block-visitor/commit/462daa7ade0b2621f744c7467f26ca167f815d9d))
 * call beforeTraverse() and afterTraverse() around each visitor's pass ([0b11aa4](https://github.com/nlemoine/wp-block-visitor/commit/0b11aa42c1f90f8f5cd74cc9ebcbba9fa3f135e2))
 * **examples:** collect attachment IDs to prime the post cache in one query ([f0508fa](https://github.com/nlemoine/wp-block-visitor/commit/f0508fa6e3178067f4b210775f7d76e2fb8f873f))
 * First commit ([b948ed5](https://github.com/nlemoine/wp-block-visitor/commit/b948ed57e2e9bd2eed1dbdc3b5bad3b0096ec46f))
@@ -37,6 +38,7 @@
 
 ### Bug Fixes
 
+* accept the array parse_blocks() returns where a list of blocks is taken ([59779ed](https://github.com/nlemoine/wp-block-visitor/commit/59779edd0a61e335db1331ae5fd91c74a323c299))
 * catch every change to an ancestor's children and reject returned siblings ([71e68ed](https://github.com/nlemoine/wp-block-visitor/commit/71e68edc6ceb112fcc2aabf85b3db8c1a4356d78))
 * check a move out of a locked parent, and every node in a batch, before changing anything ([44ac48c](https://github.com/nlemoine/wp-block-visitor/commit/44ac48c96a0e2ece6299e63719e1c826bcecb8a9))
 * check every parsed array of a list before building any of its nodes ([bdb005f](https://github.com/nlemoine/wp-block-visitor/commit/bdb005f69aa6e2ba7ca0f29c3657d3b19d9410a4))
