@@ -26,7 +26,9 @@ abstract class TestCase extends BaseTestCase
      * Asserts that a run does not cost the square of its size.
      *
      * Each size is timed several times and the fastest run kept, which is the one the rest of
-     * the machine disturbed the least: a single timing fails on a busy machine.
+     * the machine disturbed the least: a single timing fails on a busy machine. The cycle
+     * collector runs before each timing, so the trees a previous run left behind are freed
+     * first and every timing starts from the same state.
      *
      * @param Closure(int): float $time Runs once at the given size and returns the time it took.
      */
@@ -35,6 +37,7 @@ abstract class TestCase extends BaseTestCase
         $fastest = static function (int $size) use ($time): float {
             $runs = [];
             for ($run = 0; $run < 3; $run++) {
+                \gc_collect_cycles();
                 $runs[] = $time($size);
             }
 
