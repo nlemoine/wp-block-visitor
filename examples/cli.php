@@ -108,7 +108,8 @@ WP_CLI::add_command('visitor', new class () {
     }
 
     /**
-     * Collects the attachment IDs of a post so they can be loaded in one query.
+     * Collects the attachment IDs of a post so they can be loaded in two queries, one for the
+     * attachments and one for their meta.
      *
      * ## EXAMPLES
      *
@@ -124,7 +125,7 @@ WP_CLI::add_command('visitor', new class () {
         $traverser->traverse($this->getDemoContent());
 
         WP_CLI::line(sprintf('%d attachment IDs: %s', count($visitor->getIds()), implode(', ', $visitor->getIds())));
-        WP_CLI::line('Call $visitor->prime() before rendering to load them all with one query.');
+        WP_CLI::line('Call $visitor->prime() before rendering to load them all, and their meta, with two queries.');
     }
 
     /**
