@@ -936,7 +936,7 @@ final class BlockNodeTest extends TestCase
         // Nothing is read from the markup: text, an unclosed tag and a stray closer are all written.
         $node->wrapInnerContent('Intro: <div class="x', '</section>');
 
-        $this->assertSame(['Intro: <div class="x', '<p>Hi</p>', '</section>'], $node->getInnerContent());
+        $this->assertSame(['Intro: <div class="x<p>Hi</p></section>'], $node->getInnerContent());
     }
 
     public function testClearAttributes(): void
@@ -1150,11 +1150,71 @@ final class BlockNodeTest extends TestCase
         $this->assertSame(['<p>x</p>'], $node->getInnerContent());
 
         $node->wrapInnerContent('<br>', '');
-        $this->assertSame(['<br>', '<p>x</p>'], $node->getInnerContent());
+        $this->assertSame(['<br><p>x</p>'], $node->getInnerContent());
 
         $node = new BlockNode('core/group', [], [new BlockNode('core/a')]);
         $node->wrapInnerContent('', '<hr>');
         $this->assertSame([null, '<hr>'], $node->getInnerContent());
+
+        $node = new BlockNode('core/group');
+        $node->wrapInnerContent('<div>', '');
+        $this->assertSame(['<div>'], $node->getInnerContent());
+    }
+
+    #[DataProvider('wrappedChildlessNodeProvider')]
+    public function testWrappingTheContentOfANodeWithoutChildrenKeepsWhereItsFirstOnesGo(string $markup, string $before, string $after, string $expected, bool $asIfAppendedFirst): void
+    {
+        $paragraph = static fn (): BlockNode => new BlockNode('core/paragraph', [], [], ['<p>x</p>']);
+
+        $node = BlockNode::createFromString($markup);
+        $node->wrapInnerContent($before, $after);
+        $node->appendInnerBlock($paragraph());
+
+        $this->assertSame($expected, (string) $node);
+
+        $appendedFirst = BlockNode::createFromString($markup);
+        $appendedFirst->appendInnerBlock($paragraph());
+        $appendedFirst->wrapInnerContent($before, $after);
+
+        $this->assertSame($asIfAppendedFirst, (string) $appendedFirst === $expected);
+    }
+
+    /**
+     * @return \Iterator<string, array{string, string, string, string, bool}>
+     */
+    public static function wrappedChildlessNodeProvider(): \Iterator
+    {
+        $p = '<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->';
+
+        yield 'empty group' => [
+            '<!-- wp:group --><div class="wp-block-group"></div><!-- /wp:group -->',
+            '<section>',
+            '</section>',
+            '<!-- wp:group --><section><div class="wp-block-group">' . $p . '</div></section><!-- /wp:group -->',
+            true,
+        ];
+        yield 'list item, markup before only' => [
+            '<!-- wp:list-item --><li>Item</li><!-- /wp:list-item -->',
+            '<!--note-->',
+            '',
+            '<!-- wp:list-item --><!--note--><li>Item' . $p . '</li><!-- /wp:list-item -->',
+            true,
+        ];
+        // The rules read the element holding text as a container, but the new markup still wraps it.
+        yield 'text' => [
+            '<!-- wp:group --><p>Intro</p><!-- /wp:group -->',
+            '<div>',
+            '</div>',
+            '<!-- wp:group --><div><p>Intro</p>' . $p . '</div><!-- /wp:group -->',
+            false,
+        ];
+        yield 'empty cover' => [
+            '<!-- wp:cover --><div class="wp-block-cover"><div class="wp-block-cover__inner-container"></div></div><!-- /wp:cover -->',
+            '<section>',
+            '</section>',
+            '<!-- wp:cover --><section><div class="wp-block-cover"><div class="wp-block-cover__inner-container">' . $p . '</div></div></section><!-- /wp:cover -->',
+            true,
+        ];
     }
 
     #[DataProvider('rootAsChildProvider')]

@@ -789,16 +789,23 @@ final class BlockNode implements Stringable
      * Same shape as `wrap()`: nothing is read from the markup, so `$after` is what closes the
      * elements `$before` opens. An empty side adds nothing.
      *
+     * On a node without children, the markup joins the first and the last chunk of the content
+     * rather than adding chunks, so the rules of `insertInnerBlockAt()` read it as before:
+     * several chunks keep the first children before the last one, and a lone chunk is read with
+     * the new markup in it. An empty `<div class="wp-block-group"></div>` wrapped in a `section`
+     * still takes them inside the `div`; `<p>Intro</p>` wrapped in a `div` takes them after the
+     * paragraph, inside the `div`. A node without any content gets one chunk per non-empty side.
+     *
      * @param string $before HTML written before the content, e.g. `<div class="wp-block-group">`.
      * @param string $after HTML written after the content, e.g. `</div>`.
      */
     public function wrapInnerContent(string $before, string $after): self
     {
-        // A node without children takes its first ones before its last chunk when it has
-        // several. Wrapping must not move that point, so the new markup joins the chunks at both
-        // ends instead of adding one on each side.
+        // A node without children decides where its first ones go from the number of its chunks:
+        // before the last one when there are several, by reading it when it is alone. Adding a
+        // chunk on each side would change that, so the new markup joins the chunks at both ends.
         $last = \count($this->innerContent) - 1;
-        if ($this->innerBlocks === [] && $last >= 1) {
+        if ($this->innerBlocks === [] && $last >= 0) {
             $content = $this->innerContent;
             $content[0] = $before . $content[0];
             $content[$last] .= $after;
