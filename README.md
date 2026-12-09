@@ -235,6 +235,8 @@ $block->toArray();  // parse_blocks() shape
 
 A root is a document, not a block, so `toArray()` throws a `LogicException` on it. The `parse_blocks()` equivalent of the document is the array of each top-level block: `array_map(fn (BlockNode $block) => $block->toArray(), $root->getInnerBlocks())`. One difference with the parser: attributes it could not read, which it gives as `null`, come back as an empty array. And two with `serialize_blocks()`, both under "Rejected input": attributes whose keys are all numeric and in order stay a JSON object (`{"0":"a"}`), where WordPress writes a list (`["a"]`) and its own parser then no longer reads the block; and attributes JSON cannot encode, which WordPress writes as no attributes at all and the node refuses to write.
 
+For static analysis, `BlockNode` declares both array shapes as PHPStan types: `ParsedBlock`, which `create()` reads, and `BlockArray`, which `toArray()` returns. Import them with `@phpstan-import-type BlockArray from BlockNode`.
+
 ## Examples
 
 ### Migrate a block to another
