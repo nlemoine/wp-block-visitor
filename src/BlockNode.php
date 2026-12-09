@@ -648,6 +648,10 @@ final class BlockNode implements Stringable
      */
     public function appendInnerBlocks(array $blocks): self
     {
+        if ($this->holdsEveryChild($blocks)) {
+            return $this->setInnerBlocks($blocks);
+        }
+
         // Building the arrays takes an own child nested in one of them out of the list. The
         // separator is read before, as its siblings used it, and the index after, on the list
         // that is left.
@@ -673,6 +677,10 @@ final class BlockNode implements Stringable
      */
     public function prependInnerBlocks(array $blocks): self
     {
+        if ($this->holdsEveryChild($blocks)) {
+            return $this->setInnerBlocks($blocks);
+        }
+
         // Read before the arrays are built, see appendInnerBlocks().
         $separator = Placeholders::separator($this->innerContent, $this->isRoot());
 
@@ -1217,6 +1225,33 @@ final class BlockNode implements Stringable
         }
 
         return $nodes;
+    }
+
+    /**
+     * Whether the given blocks hold every child of this node, at the top level or nested in the
+     * parsed arrays. Such a list is the new list of children, laid out by `setInnerBlocks()`:
+     * building the arrays takes the nested ones out first, and the children left would no longer
+     * be every child the node had.
+     *
+     * @param list<array<string, mixed>|BlockNode> $blocks
+     *
+     * @throws InvalidArgumentException When the arrays nest blocks deeper than `MAX_DEPTH`.
+     */
+    private function holdsEveryChild(array $blocks): bool
+    {
+        // Under a lock the mutator refuses the call, whatever it is given.
+        if ($this->innerBlocks === [] || $this->childrenLocks > 0) {
+            return false;
+        }
+
+        $own = [];
+        foreach (self::givenNodes($blocks) as $node) {
+            if ($node->parent === $this) {
+                $own[\spl_object_id($node)] = true;
+            }
+        }
+
+        return \count($own) === \count($this->innerBlocks);
     }
 
     /**

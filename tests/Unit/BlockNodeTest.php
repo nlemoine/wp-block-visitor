@@ -1527,6 +1527,15 @@ final class BlockNodeTest extends TestCase
                 $refused,
             ]),
         ];
+        foreach (['appendInnerBlocks', 'prependInnerBlocks'] as $method) {
+            yield $method . '(), holding every child of the receiver' => [
+                static fn (BlockNode $receiver, BlockNode $accepted, BlockNode $refused): BlockNode => $receiver->{$method}([
+                    ['blockName' => 'core/group', 'innerBlocks' => $receiver->getInnerBlocks()],
+                    $accepted,
+                    $refused,
+                ]),
+            ];
+        }
         yield 'applyReplacements()' => [static fn (BlockNode $receiver, BlockNode $accepted, BlockNode $refused): BlockNode => $receiver->applyReplacements([0 => [$accepted], 1 => [$refused]])];
         yield 'applyReplacements(), both for one child' => [static fn (BlockNode $receiver, BlockNode $accepted, BlockNode $refused): BlockNode => $receiver->applyReplacements([1 => [$accepted, $refused]])];
     }
@@ -2246,6 +2255,66 @@ final class BlockNodeTest extends TestCase
         yield 'last child appended' => ['appendInnerBlocks', 1];
         yield 'first child prepended' => ['prependInnerBlocks', 0];
         yield 'last child prepended' => ['prependInnerBlocks', 1];
+    }
+
+    /**
+     * @param 'appendInnerBlocks'|'prependInnerBlocks' $method
+     * @param list<string|null> $content
+     * @param Closure(BlockNode, BlockNode): list<array<string, mixed>|BlockNode> $blocks
+     */
+    #[DataProvider('everyChildHeldProvider')]
+    public function testBlocksHoldingEveryChildAreTheNewListAsWithSetInnerBlocks(string $method, array $content, Closure $blocks): void
+    {
+        $build = static fn (): BlockNode => new BlockNode('core/group', [], [new BlockNode('core/a'), new BlockNode('core/b')], $content);
+
+        $set = $build();
+        $set->setInnerBlocks($blocks(...$set->getInnerBlocks()));
+
+        $node = $build();
+        $node->{$method}($blocks(...$node->getInnerBlocks()));
+
+        $this->assertSame($set->getInnerContent(), $node->getInnerContent());
+        $this->assertSame((string) $set, (string) $node);
+        $this->assertSame($this->names($set), $this->names($node));
+        foreach ($node->getInnerBlocks() as $child) {
+            $this->assertSame($node, $child->getParent());
+        }
+    }
+
+    /**
+     * @return \Iterator<string, array{string, list<string|null>, Closure(BlockNode, BlockNode): list<array<string, mixed>|BlockNode>}>
+     */
+    public static function everyChildHeldProvider(): \Iterator
+    {
+        $contents = [
+            'markup between' => ['<div>', null, '<hr/>', null, '</div>'],
+            'newline between' => ['<div>', null, "\n", null, '</div>'],
+        ];
+        $lists = [
+            'one nested' => static fn (BlockNode $a, BlockNode $b): array => [['blockName' => 'core/quote', 'innerBlocks' => [$a]], $b],
+            'both nested' => static fn (BlockNode $a, BlockNode $b): array => [['blockName' => 'core/quote', 'innerBlocks' => [$b, $a]]],
+            'one nested and a new block' => static fn (BlockNode $a, BlockNode $b): array => [$b, ['blockName' => 'core/quote', 'innerBlocks' => [$a]], new BlockNode('core/c')],
+        ];
+        foreach (['appendInnerBlocks', 'prependInnerBlocks'] as $method) {
+            foreach ($contents as $contentName => $content) {
+                foreach ($lists as $listName => $list) {
+                    yield \sprintf('%s, %s, %s', $method, $contentName, $listName) => [$method, $content, $list];
+                }
+            }
+        }
+    }
+
+    public function testAppendingBlocksHoldingEveryChildKeepsTheMarkupBetweenThem(): void
+    {
+        $content = ['<div>', null, '<hr/>', null, '</div>'];
+        $group = new BlockNode('core/group', [], [new BlockNode('core/a'), new BlockNode('core/b')], $content);
+        [$a, $b] = $group->getInnerBlocks();
+
+        $group->appendInnerBlocks([['blockName' => 'core/quote', 'innerBlocks' => [$a]], $b]);
+
+        $this->assertSame($content, $group->getInnerContent());
+        $this->assertSame([$a], $group->getInnerBlocks()[0]->getInnerBlocks());
+        $this->assertSame($b, $group->getInnerBlocks()[1]);
     }
 
     public function testAppendingChildrenOneByOneStaysLinear(): void
