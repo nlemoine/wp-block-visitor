@@ -329,7 +329,7 @@ Memory is the process peak, 7 MB of which is PHP itself. Of the 15 ms of the rea
 composer qa          # phpcs, phpstan, rector (dry run), phpunit
 composer cs:fix      # fix coding standard violations
 composer rector:fix  # apply rector rules
-composer infection   # mutation testing, run on PHP 8.4
+composer infection   # mutation testing
 composer bench       # phpbench comparison with WP_Block_Processor and parse_blocks()
 ```
 
